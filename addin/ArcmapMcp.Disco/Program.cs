@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using ArcmapMcp.AddIn;
 using ArcmapMcp.AddIn.Handlers;
@@ -70,7 +72,31 @@ namespace ArcmapMcp.Disco
         [STAThread]
         private static int Main(string[] args)
         {
+            // El exe se compila contra UNA version de ArcGIS, pero quien lo ejecuta puede
+            // tener otra: con el paquete compilado en 10.5 sobre un 10.8, la peticion de
+            // ESRI.ArcGIS.System, 10.5.0.0 no la resuelve nadie (el .exe.config lleva los
+            // redirects de quien compilo, no los del equipo). El gancho se registra AQUI,
+            // en un metodo que no toca tipos ESRI: si se registrara dentro de uno que ya
+            // los usa, el JIT pediria los ensamblados antes de que exista el gancho.
+            AppDomain.CurrentDomain.AssemblyResolve += ResolutorEsri.Resolver;
+            return Arrancar(args);
+        }
+
+        /// <summary>
+        /// Cuerpo real del programa, aparte para que el JIT no lo compile (ni pida los
+        /// ensamblados ESRI) antes de que Main haya puesto el gancho.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Arrancar(string[] args)
+        {
             Console.OutputEncoding = new UTF8Encoding(false);
+
+            // De dónde se está ejecutando y con qué .config: es la pregunta que aparece en
+            // cuanto el modo disco falla. El .exe puede venir del paquete instalado, de la
+            // copia extraída a %LOCALAPPDATA% o de un build local, y el .config que manda
+            // es el que esté al lado.
+            RegistrarArranque();
+
             JObject salida;
             int codigo;
             try
@@ -89,6 +115,22 @@ namespace ArcmapMcp.Disco
             Console.Out.WriteLine(salida.ToString(Formatting.None));
             Console.Out.Flush();
             return codigo;
+        }
+
+        /// <summary>Una línea en el log con el .exe y el .config que se usan de verdad.</summary>
+        private static void RegistrarArranque()
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                string config = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile;
+                Log.Info("Modo disco: " + exe + " · config: " + config
+                         + (File.Exists(config) ? "" : " (no existe)"));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Modo disco: no se pudo registrar la ruta del ejecutable: " + ex.Message);
+            }
         }
 
         private static JObject Ejecutar(JObject trabajo)
