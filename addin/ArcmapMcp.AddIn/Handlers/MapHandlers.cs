@@ -338,6 +338,21 @@ namespace ArcmapMcp.AddIn.Handlers
         }
 
         /// <summary>
+        /// El data frame que pide 'data_frame' o, sin él, el activo. Con nombre se lee el marco
+        /// por el layout y FocusMap NO cambia: leer el localizador de un plano obligaba a
+        /// set_active_df, ida y vuelta, y si la llamada fallaba a medias el usuario se quedaba
+        /// con el marco cambiado (2026-11-26). Vale en vivo y en disco.
+        /// </summary>
+        internal static IMap MapaPedido(JObject parameters, out Documento doc)
+        {
+            string nombre = parameters == null ? null : (string)parameters["data_frame"];
+            if (string.IsNullOrEmpty(nombre))
+                return FocusMap(out doc);
+            doc = Documento.Actual();
+            return DataFrameHandlers.MapaDelLayout(doc, nombre);
+        }
+
+        /// <summary>
         /// Extensión y CRS del data frame ANTES de tocar sus capas. ArcMap reencuadra al quitar
         /// o añadir capas: con remove_layer + add_layer la extensión se ampliaba unas 2,25 veces,
         /// igual en vista de datos que de composición, y un plano ya encuadrado se exportaba

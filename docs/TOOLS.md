@@ -5,8 +5,8 @@
 > lista existen solo para lo **repetitivo y de alto valor** —sobre todo las series de
 > planos (Data Driven Pages)—, no para replicar toda la API.
 
-**78 herramientas** sobre ArcMap 10.5. **56 están cubiertas por la regresión en sesión
-viva** (`tests/regresion_sesion_viva.py`, 480 comprobaciones); el resto se ha ejercitado a
+**80 herramientas** sobre ArcMap 10.5. **58 están cubiertas por la regresión en sesión
+viva** (`tests/regresion_sesion_viva.py`, 539 comprobaciones); el resto se ha ejercitado a
 mano en trabajo real, pero **no automáticamente**. El README, en «Herramientas MCP», explica
 por qué la distinción importa.
 
@@ -71,7 +71,7 @@ tras **dos timeouts seguidos** corta la pasada de capas para lo que queda, marc�
 |---|---|
 | `ping` | Versión del add-in y de ArcGIS; confirma que el puente está vivo |
 | `get_arcmap_info` | `.mxd`, data frames, df activo, escala, vista activa |
-| `list_layers` | Capas del df (nombre, visibilidad, fuente, def. query), incluidos grupos. Cada una con su `ruta` en la TOC (`Grupo/Subgrupo/Capa`) |
+| `list_layers` | Capas del df (nombre, visibilidad, fuente, def. query), incluidos grupos. Cada una con su `ruta` en la TOC (`Grupo/Subgrupo/Capa`). `data_frame` lee otro marco por su nombre (el localizador) **sin activarlo** |
 | `zoom_to_layer` | Encuadra a una capa y refresca el canvas (reproyecta si la capa y el data frame no comparten CRS) |
 | `export_pdf` | Exporta el layout a PDF. `salida` absoluta, `dpi` 24-600, `sobrescribir` (True) y `sobrescrito` en la respuesta |
 | `refresh` | Refresca vista activa + TOC |
@@ -131,11 +131,13 @@ tras **dos timeouts seguidos** corta la pasada de capas para lo que queda, marc�
 | `export_ddp` | Exporta el atlas a PDF: todas (`modo="ALL"`) / activa (`modo="CURRENT"`) / `rango` de IDs / lista de `valores`; multipágina o 1 PDF por página | snapshot |
 | `goto_ddp_page` | Encuadra la vista al extent de una página (por nº o valor de índice) | snapshot + nativo |
 | `list_layout_elements` | Lista elementos del layout (texto, leyenda, imagen) con nombre/tipo, **incluidos los de dentro de un grupo** (el cajetín agrupado), con su `grupo` | nativo |
+| `describe_layout` | La composición **de la sesión viva** con medidas y estilo, para calcar un plano en QGIS sin medir sobre una imagen: página (tamaño, unidades), y por elemento su `caja` (los textos, medidos dibujados), fuente, tamaño, negrita, color, alineación y halo de los textos; forma, vértices, relleno y trazo de los gráficos; escala, extensión, CRS, borde, fondo y **cuadrículas** (intervalo, estilo líneas/cruces, etiquetas) de los data frames; entradas de la leyenda, marcador del norte, escala gráfica e imágenes. Mismos filtros que `list_layout_elements`. Solo lectura | nativo |
 | `set_legend_item` | Qué muestra la entrada de una capa en la leyenda (nombre de capa, encabezado, etiquetas, «colocar en columna nueva») **sin cambiar las fuentes**; devuelve las fuentes leídas como prueba. También la **quita** de la leyenda dejando la capa en el mapa (`quitar`) o la **mueve** (`posicion`, `despues_de`), y devuelve el `orden` de la leyenda. Si la capa está en varias leyendas no elige: desempate con `leyenda` o `indice` | nativo |
 | `set_legend` | Lo que es de la leyenda entera: `tamano` de letra de todas las entradas (apaga el ajuste automático, que encoge la letra al dibujar), `columnas` y `recuadro` (mide el tamaño natural y pone el marco a esa medida, anclado arriba a la izquierda, **sin escalar la letra**; dice si cabe y cuánto sobra o falta). Sin parámetros, devuelve el estado leído | nativo |
 | `set_text_element` | Cambia el texto de un elemento (título, fecha, nº plano), también dentro de un grupo, y/o su posición (`x`, `y`, unidades de página) y tamaño de letra (`tamano`); lo que no se pasa no cambia. `patron` + `reemplazo` cambia solo la parte que casa (regex de .NET, grupos como `$1`), en uno o, con `todos=True`, en todos los que casan. Si el selector casa con varios no elige: los lista numerados y se desempata con `grupo` o, en último caso, `indice` | nativo |
 | `replace_text` | Buscar y reemplazar **por diccionario** (`{"Area": "Área"}`) en todo el plano a la vez: textos del layout (también dentro de un grupo), nombres de capa, etiquetas de clase de la simbología y encabezados (`ambitos`). Sin distinguir mayúsculas al buscar; `palabra_completa` (True) y `conservar_mayusculas` (True: «AREA» → «ÁREA», sin bajar nunca las mayúsculas propias del reemplazo). No toca las etiquetas de formato (`<BOL>`…). `simular=True` dice qué cambiaría sin tocar nada. Devuelve `cambiados`, `por_ambito` y la lista `cambios` con antes y ahora. También es operación de `edit_mxd_lote` | nativo |
 | `copy_layout_elements` | Copia elementos del layout de **otro .mxd** (`origen`, ruta absoluta, solo lectura) a este, en la misma posición: los logos del cajetín de un plano bueno al resto de la serie. Se eligen por `nombres` y/o por `region` de página (para el logo sin nombre), también dentro de grupos; `tipos`: `imagen` (por defecto), `texto`, `grafico`. La imagen incrustada viaja con sus bytes. `quitar` borra antes elementos sueltos de este documento (si alguno no está, error sin tocar nada). Un origen con marcos OLE se rechaza; si la página mide distinto, se pega y se avisa. Devuelve `copiados` (con la `caja` leída ya pegada) y `quitados`. También es operación de `edit_mxd_lote` | nativo |
+| `extract_picture` | Guarda a **PNG** la imagen de un elemento de imagen del layout a su tamaño en píxeles, sobre todo la **incrustada** (el logo sin fichero, la firma cuya ruta ya no existe). Se elige por `nombre`, `region` de página o `indice`, también dentro de grupos; si casan varias, no elige y las lista. Se escribe a un temporal y se reabre. Devuelve `ancho_px`, `alto_px`, `incrustada`, `caja`, `fuente` y `fuente_existe`. 🔴 La incrustada sale **sin transparencia**: ArcMap la guarda como BMP de 24 bits. Las vectoriales (EMF) se rechazan | nativo |
 | `set_definition_query` | Fija/limpia la def. query de una capa (planos temáticos por filtro) | nativo |
 | `set_layer_visibility` | Enciende/apaga capa o grupo (la leyenda del layout se actualiza) | nativo |
 | `export_view_png` | Exporta la vista activa (o el layout con `modo="layout"`) a PNG | nativo |
@@ -194,7 +196,7 @@ respetan definition query y selección, igual que la tabla de atributos).
 | `get_unique_values` | Valores únicos de un campo (iterar planos por categoría). `max_valores` (1000) corta el recorrido y lo dice con `truncado: true` |
 | `count_features` | Conteo (total o con `where`; honra def. query y selección). Con selección cuenta dentro de ella y lo dice: `sobre_seleccion` y `seleccionadas` |
 | `list_fields` | Campos de capa/tabla (nombre, tipo) |
-| `get_layer_info` | Detalle de una capa: campos, tipo geom, extent, CRS, count |
+| `get_layer_info` | Detalle de una capa: campos, tipo geom, extent, CRS, count. `data_frame` opcional, sin activarlo |
 | `get_layer_features` | Lee FILAS de atributos (respeta def. query/selección). `limite` entre 1 y 5000; admite campos de una tabla unida |
 | `add_layer` | Añade capa desde shp/fgdb/ráster/`.lyr` o **URL WMS** al df. `en_leyenda=False`: no entra en la leyenda del plano (las leyendas de ArcMap añaden solas cada capa nueva). `visible=False`: entra apagada. En un WMS, `subcapas` elige qué encender (sin ella, todas) |
 | `add_group` | Crea una capa de **grupo** vacía (en la raíz o dentro de otro grupo), encendida o apagada y, si se quiere, fuera de la leyenda |
@@ -202,8 +204,8 @@ respetan definition query y selección, igual que la tabla de atributos).
 | `move_layer` | Recoloca una capa o grupo **sin quitarla**: `BEFORE`/`AFTER` de una `referencia` (cambiando de grupo si hace falta) o `TOP`/`BOTTOM` de un `grupo` (`"/"` = raíz). Devuelve el orden del grupo leído de vuelta. La leyenda no sigue a la TOC: con `en_leyenda=True` sus entradas se recolocan también |
 | `duplicate_layer` | Copia una capa dentro del mapa (misma fuente, simbología, etiquetas, def. query y transparencia **propias**) con `nombre_nuevo`, junto a la original o a una `referencia`. `etiquetas=False` la deja sin rótulos; por defecto no entra en la leyenda |
 | `rename_layer` | Cambia el nombre de una capa o grupo (TOC y leyenda) **sin sustituirla**: su entrada de leyenda conserva posición y opciones. Refresca las leyendas del mapa |
-| `apply_symbology_from_layer` | Aplica un `.lyr` (estilos canónicos) a una capa |
-| `save_layer_as_lyr` | Guarda una capa (o un **grupo** con todo su árbol) como `.lyr`, con simbología, etiquetas, def. query y transparencia: el «Guardar como archivo de capa» de ArcMap, para llevar la simbología buena al resto de la serie. `ruta` absoluta; si existe, error salvo `sobrescribir=True`. Se escribe a un temporal y se **reabre** antes de dejarlo en `ruta`: si lo leído no coincide con la capa, error y no se deja nada (la respuesta trae `leido`). Las rutas de los datos se guardan absolutas. También es operación de `edit_mxd_lote` |
+| `apply_symbology_from_layer` | Aplica un `.lyr` (estilos canónicos) a una capa. `data_frame` opcional, sin activarlo |
+| `save_layer_as_lyr` | Guarda una capa (o un **grupo** con todo su árbol) como `.lyr`, con simbología, etiquetas, def. query y transparencia: el «Guardar como archivo de capa» de ArcMap, para llevar la simbología buena al resto de la serie. `ruta` absoluta; si existe, error salvo `sobrescribir=True`. Se escribe a un temporal y se **reabre** antes de dejarlo en `ruta`: si lo leído no coincide con la capa, error y no se deja nada (la respuesta trae `leido`). Las rutas de los datos se guardan absolutas. `data_frame` opcional, sin activarlo. También es operación de `edit_mxd_lote` |
 | `set_scale` | Fija la escala del df activo |
 
 **Servicios WMS.** `add_layer` con una URL conecta el servicio (`WMSConnectionName`) y

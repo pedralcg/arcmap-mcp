@@ -211,6 +211,14 @@ class TestVersionDelAddin(unittest.TestCase):
         self.assertEqual(cli.send("set_raster_symbology", {"capa": "r", "modo": "rgb"})["estado"],
                          "addin_antiguo")
 
+    def test_data_frame_con_add_in_antiguo_se_niega(self):
+        """Un 2.18.0 ignoraría 'data_frame' y listaría el marco ACTIVO como si fuera el pedido."""
+        cli = self.cliente("2.18.0")
+        self.assertTrue(cli.send("list_layers", servidor._con_data_frame({}, None))["ok"])
+        for comando in ("list_layers", "get_layer_info", "save_layer_as_lyr", "apply_symbology_from_layer"):
+            r = cli.send(comando, servidor._con_data_frame({"capa": "c"}, "Localizador"))
+            self.assertEqual(r["estado"], "addin_antiguo", comando)
+
     def test_la_tabla_solo_nombra_parametros_que_existen(self):
         """Una errata en la tabla dejaría pasar justo lo que tenía que frenar."""
         import ast

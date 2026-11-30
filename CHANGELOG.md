@@ -3,6 +3,64 @@
 Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es/); versionado
 [SemVer](https://semver.org/lang/es/).
 
+## [2.19.0] - 2026-11-30
+
+El modo disco (`edit_mxd_lote`) vuelve a funcionar en ArcMap 10.6–10.8 con el paquete publicado,
+que se compila en 10.5. Es el arreglo de @psf412 en el
+[PR #15](https://github.com/pedralcg/arcmap-mcp/pull/15), probado en su 10.8 y en 10.5. Además,
+dos herramientas nuevas para calcar un plano fuera de ArcMap (`describe_layout` y
+`extract_picture`), `data_frame` en las lecturas de capa para leer el localizador sin activarlo,
+compilación contra la versión de ArcGIS que haya instalada y el README en chino simplificado.
+80 herramientas (78 + 2).
+
+### Añadido
+
+- **`describe_layout`**: la composición de la sesión viva con medidas y estilo, para calcar un plano
+  en otra herramienta sin medir sobre una imagen exportada. Por elemento, su caja en unidades de
+  página (los textos, medidos dibujados); de los textos, fuente, tamaño, negrita, color, alineación
+  y halo; de los gráficos, forma, vértices, relleno y trazo; de los data frames, escala, extensión,
+  CRS, borde, fondo y cuadrículas (intervalo, estilo de líneas o cruces, etiquetas); y las entradas
+  de la leyenda, el marcador del norte, la escala y las imágenes. Hasta ahora, posiciones y tamaños
+  salían con arcpy sobre la copia en disco, y colores de borde, negrita y cuadrícula, a ojo sobre un
+  PNG. Un elemento sin posición válida en la página se marca `sin_posicion` en vez de dar una caja
+  inventada.
+- **`extract_picture`**: guarda a PNG la imagen de un elemento de imagen del layout, a su tamaño en
+  píxeles, sobre todo la **incrustada**, que no tiene fichero (el logo del cajetín) o cuyo origen ya
+  no existe (una firma que apuntaba al escritorio de otro equipo). Hasta ahora había que recortarla
+  de un export a 300 ppp. Se elige por `nombre`, por `region` de página o por `indice`, también
+  dentro de grupos; si casan varias, no elige. El PNG se escribe a un temporal y se reabre antes de
+  dejarlo en su sitio. Una imagen incrustada sale **sin transparencia**: ArcMap la guarda como BMP
+  de 24 bits, y el mapa de bits que se extrae coincide con ese BMP píxel a píxel (medido sobre un
+  plano real). Las imágenes vectoriales (EMF) se rechazan.
+- **`data_frame`** opcional en `list_layers`, `get_layer_info`, `save_layer_as_lyr` y
+  `apply_symbology_from_layer`: leen o tocan otro marco por su nombre **sin activarlo**. Para el
+  localizador de un plano, que tiene sus propias capas y otra simbología, había que hacer
+  `set_active_df` de ida y vuelta, y si la llamada fallaba a medias el usuario se quedaba con el
+  marco cambiado. Con un add-in anterior, el servidor rechaza el parámetro en vez de dejar que lea
+  el marco activo como si fuera el pedido.
+- **README en chino simplificado** (`README.zh-CN.md`), traducción de la v2.18.0 por @psf412
+  ([PR #12](https://github.com/pedralcg/arcmap-mcp/pull/12)). Si difiere del README en español,
+  manda el español.
+
+### Cambiado
+
+- **`build.ps1 -ArcGISVersion 10.x`** compila el add-in y el modo disco contra la versión de
+  ArcGIS instalada sin editar los `.csproj`; por defecto sigue siendo 10.5. De @psf412
+  ([PR #14](https://github.com/pedralcg/arcmap-mcp/pull/14)).
+
+### Corregido
+
+- **El modo disco no arrancaba en ArcMap 10.6–10.8** con el `.esriaddin` publicado: el ejecutable
+  pide `ESRI.ArcGIS.System, Version=10.5.0.0`, y el `.exe.config` del paquete solo lleva las
+  redirecciones de la máquina que compiló (`9.3–10.4 → 10.5`), así que en un 10.8 fallaba con
+  `FileNotFoundException` antes de abrir ningún .mxd. Ahora, cuando el binding normal falla, un
+  `AssemblyResolve` carga el ensamblado ESRI de la versión instalada (la carpeta `bin` del
+  Desktop que indique el registro y, si no, la GAC), y solo si lleva la firma de ESRI
+  (`PublicKeyToken` comprobado). Vale también para el `.esriaddin` instalado a mano, sin pasar por
+  el instalador. El log apunta el `.exe` y el `.config` que se usan de verdad. Informe, arreglo y
+  prueba en 10.8 de @psf412 ([PR #15](https://github.com/pedralcg/arcmap-mcp/pull/15)); en 10.5,
+  `regresion_disco.py` 50/0.
+
 ## [2.18.0] - 2026-11-05
 
 `run_geoprocessing` ya puede llamar a modelos y scripts de un toolbox propio (`.tbx` o `.pyt`) por

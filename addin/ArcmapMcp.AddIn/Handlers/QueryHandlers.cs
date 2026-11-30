@@ -368,8 +368,8 @@ namespace ArcmapMcp.AddIn.Handlers
 
         public static JObject GetLayerInfo(JObject parameters)
         {
-            IMxDocument doc;
-            IMap map = MapHandlers.FocusMap(out doc);
+            Documento doc;
+            IMap map = MapHandlers.MapaPedido(parameters, out doc);
             ILayer lyr = CapaRequerida(parameters, map);
 
             string tipoGeom = null;

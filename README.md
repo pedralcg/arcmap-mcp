@@ -16,7 +16,7 @@ Cliente IA (Claude Code / Desktop / Gemini / Antigravity / OpenCode)
         │  protocolo MCP (stdio)
         ▼
 arcmap_mcp_server.py        ← servidor MCP externo (Python 3 + FastMCP): los schemas
-        │                      de las 78 herramientas y el contrato con el cliente
+        │                      de las 80 herramientas y el contrato con el cliente
         │  socket TCP local  127.0.0.1:27179
         ▼
 Add-in .NET (C#)            ← DENTRO de ArcMap: TcpListener + ArcObjects nativo
@@ -84,13 +84,13 @@ arcmap-mcp/
 
 ## Herramientas MCP
 
-**78 herramientas** sobre ArcMap 10.5 (ver `docs/TOOLS.md` para el catálogo completo con
+**80 herramientas** sobre ArcMap 10.5 (ver `docs/TOOLS.md` para el catálogo completo con
 firmas, ejemplos y los matices de ejecución de cada grupo).
 
 Qué significa «probado», que conviene decirlo con precisión:
 
-- `tests/regresion_sesion_viva.py` hace **480 comprobaciones contra una sesión de ArcMap
-  real** y cubre **56 de las 78** tools, con sus casos de error. 🔴 **Modifica el
+- `tests/regresion_sesion_viva.py` hace **539 comprobaciones contra una sesión de ArcMap
+  real** y cubre **58 de las 80** tools, con sus casos de error. 🔴 **Modifica el
   documento abierto** (añade capas, cambia simbología, lanza geoprocesos): se lanza contra
   un mxd de pruebas, nunca contra un proyecto.
 - `tests/regresion_ddp.py` cubre las tres tools del atlas (Data Driven Pages) con **14
@@ -99,7 +99,7 @@ Qué significa «probado», que conviene decirlo con precisión:
 - `tests/regresion_disco.py` prueba `edit_mxd_lote` contra copias de un .mxd real con **50
   comprobaciones**, cada una con su control (lo guardado se lee con arcpy en otro proceso; una
   ruta relativa que se pierde al guardar tiene que salir como no verificada).
-- Otros **199 tests** corren sin ArcMap (protocolo, argumentos, lectores de .mxd y de Word,
+- Otros **210 tests** corren sin ArcMap (protocolo, argumentos, lectores de .mxd y de Word,
   runner Python 2.7, instalador).
 - `export_mxd_lote` no pasa por el puente y no está en la regresión: se probó sobre planos
   reales, con salida idéntica byte a byte a la exportada a mano.
@@ -474,10 +474,10 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
 
 ## Estado
 - [x] Add-in .NET nativo (ArcObjects vía CLR, sin runtime Python embebido)
-- [x] 78 herramientas, incluido el análisis ambiental (índices espectrales, hidrología,
+- [x] 80 herramientas, incluido el análisis ambiental (índices espectrales, hidrología,
       curvas, perfiles 3D y ruta de mínimo coste) y series de planos reales de decenas
-      de páginas. Cobertura automática: 480 comprobaciones en sesión viva sobre 56 de
-      ellas, 50 en modo disco y 199 tests sin ArcMap (ver «Herramientas MCP»)
+      de páginas. Cobertura automática: 539 comprobaciones en sesión viva sobre 58 de
+      ellas, 50 en modo disco y 210 tests sin ArcMap (ver «Herramientas MCP»)
 - [x] Geoprocesos arcpy fuera de proceso: la GUI de ArcMap no se congela
 - [x] Cancelación de render/exports con ESC (`ITrackCancel`)
 - [x] Registrable en 5 clientes (Claude Code/Desktop, Gemini CLI, Antigravity, OpenCode)

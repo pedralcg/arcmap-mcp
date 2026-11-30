@@ -92,7 +92,10 @@ namespace ArcmapMcp.AddIn.Handlers
             }
         }
 
-        public static JObject ListLayoutElements(JObject parameters)
+        /// <summary>Los elementos del layout (también los de dentro de grupos) que pasan los filtros
+        /// 'tipo' (tipo arcpy) y 'patron' (comodín sobre el nombre). Lo comparten
+        /// list_layout_elements y describe_layout, para que filtren igual.</summary>
+        internal static List<ElementoLayout> ElementosFiltrados(JObject parameters, Documento doc)
         {
             string tipo = (string)parameters["tipo"];
             string patron = (string)parameters["patron"];
@@ -103,6 +106,8 @@ namespace ArcmapMcp.AddIn.Handlers
                     throw new ArgumentException("Tipo no válido: " + tipo
                         + ". Admitidos: " + string.Join(", ", _tiposArcpy.Keys));
             }
+            else
+                tipo = null;
 
             System.Text.RegularExpressions.Regex regexPatron = null;
             if (!string.IsNullOrEmpty(patron) && patron != "*")
@@ -114,17 +119,27 @@ namespace ArcmapMcp.AddIn.Handlers
                     rx, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             }
 
-            Documento doc = Documento.Actual();
-
-            var elementos = new JArray();
+            var salida = new List<ElementoLayout>();
             IGraphicsContainer gc = (IGraphicsContainer)doc.PageLayout;
             foreach (ElementoLayout e in Elementos(gc))
             {
-                string clase = ClasificarElemento(e.Elemento);
-                if (tipo != null && _tiposArcpy[tipo] != clase)
+                if (tipo != null && _tiposArcpy[tipo] != ClasificarElemento(e.Elemento))
                     continue;
                 if (regexPatron != null && !regexPatron.IsMatch(e.Nombre))
                     continue;
+                salida.Add(e);
+            }
+            return salida;
+        }
+
+        public static JObject ListLayoutElements(JObject parameters)
+        {
+            Documento doc = Documento.Actual();
+
+            var elementos = new JArray();
+            foreach (ElementoLayout e in ElementosFiltrados(parameters, doc))
+            {
+                string clase = ClasificarElemento(e.Elemento);
                 var item = new JObject
                 {
                     ["nombre"] = e.Nombre,
@@ -144,7 +159,7 @@ namespace ArcmapMcp.AddIn.Handlers
             });
         }
 
-        private static string ClasificarElemento(IElement el)
+        internal static string ClasificarElemento(IElement el)
         {
             if (el is ITextElement)
                 return "TextElement";
@@ -479,7 +494,7 @@ namespace ArcmapMcp.AddIn.Handlers
         }
 
         /// <summary>[xmin, ymin, xmax, ymax] en unidades de página, o null si no viene.</summary>
-        private static double[] LeerRecuadro(JToken t, string nombre)
+        internal static double[] LeerRecuadro(JToken t, string nombre)
         {
             if (!Parametros.Dado(t))
                 return null;

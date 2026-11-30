@@ -451,7 +451,7 @@ namespace ArcmapMcp.AddIn.Handlers
                 throw new ArgumentException("Ya existe " + ruta + ". Pasa sobrescribir=True para pisarlo.");
 
             Documento doc;
-            IMap map = MapHandlers.FocusMap(out doc);
+            IMap map = MapHandlers.MapaPedido(parameters, out doc);
             ILayer lyr = MapHandlers.FindLayer(map, capa);
             JObject esperado = ResumenCapa(lyr);
 
@@ -608,7 +608,7 @@ namespace ArcmapMcp.AddIn.Handlers
                 throw new ArgumentException("No existe el archivo .lyr: " + lyrFile);
 
             Documento doc;
-            IMap map = MapHandlers.FocusMap(out doc);
+            IMap map = MapHandlers.MapaPedido(parameters, out doc);
             ILayer objetivo = MapHandlers.FindLayer(map, capa);
             IGeoFeatureLayer destino = objetivo as IGeoFeatureLayer;
             IRasterLayer destinoRaster = objetivo as IRasterLayer;
