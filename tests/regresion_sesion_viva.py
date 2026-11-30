@@ -1326,6 +1326,16 @@ t("set_legend", {"leyenda": "regresion_no_existe"}, espera_ok=False, nota="(leye
 # que ya tiene ArcMap, sin activar otra.
 dfs = resultado_de(enviar("list_data_frames"))
 activo = dfs.get("activo")
+# data_frame (2.19.0): leer otro marco sin activarlo.
+otros = [d.get("nombre") for d in dfs.get("data_frames") or [] if d.get("nombre") != activo]
+if activo and otros:
+    r = resultado_de(t("list_layers", {"data_frame": otros[0]}, nota="(otro marco)"))
+    comprobar("list_layers(data_frame): lee ese marco", r.get("data_frame") == otros[0], r.get("data_frame"))
+    comprobar("list_layers(data_frame): el activo no cambia",
+              resultado_de(enviar("list_data_frames")).get("activo") == activo)
+    t("list_layers", {"data_frame": "regresion_df_no_existe"}, espera_ok=False, nota="(marco inexistente)")
+else:
+    sys.stdout.write("  [-- ] un solo data frame en este documento: no se prueba 'data_frame'" + chr(10))
 if activo:
     natc = resultado_de(enviar("set_legend", {})).get("natural")  # en la vista con que abrio el documento
     t("set_active_df", {"nombre": activo}, nota="(pasar a vista de datos)")
@@ -1664,6 +1674,47 @@ r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["FE
                    nota="(reemplazar)"))
 n2 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
 comprobar("copy_layout_elements con quitar: las mismas imagenes", r.get("quitados") == 1 and n2 == n1, "%s / %s" % (n2, n1))
+# extract_picture (2.19.0): el logo recien copiado, a PNG, y se reabre con sus pixeles.
+PNG_FEADER = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "feader_2190.png"
+if os.path.exists(PNG_FEADER):
+    os.remove(PNG_FEADER)
+# El documento de pruebas es copia de la PLANTILLA, asi que ya traia su FEADER: tras copiar hay
+# dos con ese nombre y la tool no elige (2026-11-27, primera pasada). Se desempata con 'indice'.
+feader = [e for e in resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or []
+          if e.get("nombre") == "FEADER"]
+if len(feader) > 1:
+    r = t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER"}, espera_ok=False, nota="(dos FEADER: no elige)")
+    comprobar("extract_picture: con homonimos lista las candidatas", "no se elige" in str((r or {}).get("error")),
+              str((r or {}).get("error"))[:110])
+r = resultado_de(t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1}, nota="(logo a PNG)"))
+comprobar("extract_picture: PNG escrito con medidas", os.path.isfile(PNG_FEADER)
+          and (r.get("ancho_px") or 0) > 0 and (r.get("alto_px") or 0) > 0, str(r)[:110])
+r = t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1}, espera_ok=False, nota="(ya existe)")
+comprobar("extract_picture: el error es el de ya existe", "Ya existe" in str((r or {}).get("error")),
+          str((r or {}).get("error"))[:110])
+r = resultado_de(t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1, "sobrescribir": True},
+                   nota="(sobrescribir)"))
+comprobar("extract_picture: sobrescribe y lo dice", r.get("sobrescrito") is True, str(r)[:110])
+# describe_layout (2.19.0): los mismos elementos que list_layout_elements, con medidas.
+lista = resultado_de(enviar("list_layout_elements")).get("elementos") or []
+r = resultado_de(t("describe_layout", nota="(layout entero)"))
+comprobar("describe_layout: mismos elementos que list_layout_elements", r.get("num") == len(lista),
+          "%s / %s" % (r.get("num"), len(lista)))
+comprobar("describe_layout: pagina con unidades", bool((r.get("pagina") or {}).get("unidades")), str(r.get("pagina")))
+dfs_d = [e for e in r.get("elementos") or [] if e.get("tipo") == "DataFrameElement"]
+comprobar("describe_layout: cada data frame con escala y caja", bool(dfs_d) and all(
+    (e.get("data_frame") or {}).get("escala") and e.get("caja") for e in dfs_d), str(dfs_d[:1])[:110])
+textos_d = [e for e in r.get("elementos") or [] if e.get("tipo") == "TextElement"]
+comprobar("describe_layout: los textos traen fuente y tamano", all(
+    (e.get("estilo") or {}).get("fuente") and (e.get("estilo") or {}).get("tamano") for e in textos_d),
+    str([e for e in textos_d if not (e.get("estilo") or {}).get("fuente")][:1])[:110])
+r = resultado_de(t("describe_layout", {"tipo": "PICTURE_ELEMENT"}, nota="(solo imagenes)"))
+comprobar("describe_layout(tipo): solo imagenes", all(e.get("tipo") == "PictureElement" for e in r.get("elementos") or []))
+t("describe_layout", {"tipo": "NO_EXISTE"}, espera_ok=False, nota="(tipo invalido)")
+t("extract_picture", {"ruta": PNG_FEADER, "nombre": "no_existe_2190"}, espera_ok=False, nota="(nombre que no hay)")
+if n2 > 1:
+    t("extract_picture", {"ruta": PNG_FEADER, "sobrescribir": True}, espera_ok=False,
+      nota="(varias imagenes y sin selector: no elige)")
 r = t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["no_existe_2170"]}, espera_ok=False,
       nota="(nombre que no hay)")
 # Las cajas del error, con punto decimal: «[36,09, 26, 39,47, 27,2]» no se podia leer.

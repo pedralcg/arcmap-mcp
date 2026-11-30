@@ -171,9 +171,24 @@ _MINIMOS_ADDIN = {
     "replace_text": {None: "2.17.0"},
     "set_definition_query": {"anadir": "2.17.0"},
     "add_layer": {"si_existe": "2.17.0"},
-    "save_layer_as_lyr": {None: "2.17.0"},
+    "save_layer_as_lyr": {None: "2.17.0", "data_frame": "2.19.0"},
     "copy_layout_elements": {None: "2.17.0"},
+    # Un add-in anterior ignora 'data_frame' en silencio y lee el marco ACTIVO: la respuesta
+    # parecería del marco pedido sin serlo. Por eso exige versión, no se deja pasar.
+    "list_layers": {"data_frame": "2.19.0"},
+    "get_layer_info": {"data_frame": "2.19.0"},
+    "apply_symbology_from_layer": {"data_frame": "2.19.0"},
+    "extract_picture": {None: "2.19.0"},
+    "describe_layout": {None: "2.19.0"},
 }
+
+
+def _con_data_frame(params, data_frame):
+    """Añade 'data_frame' solo si viene: sin él, el add-in usa el marco activo y una versión
+    anterior no exige 2.19.0 por un parámetro que no se ha pedido."""
+    if data_frame:
+        params["data_frame"] = data_frame
+    return params
 
 
 def _version_addin(texto):
@@ -962,9 +977,13 @@ def get_arcmap_info() -> dict:
 
 
 @mcp.tool()
-def list_layers() -> dict:
+def list_layers(data_frame: str = None) -> dict:
     """
     Lista las capas del data frame activo (nombre, visibilidad, fuente, def. query).
+
+    `data_frame` (opcional): lee ESE marco por su nombre sin activarlo; el activo del
+    usuario no cambia. Es lo que hace falta para el localizador de un plano, que tiene sus
+    propias capas con otra simbología. Sin él, el activo, como siempre.
 
     Cada capa trae además su `ruta` dentro de la TOC (`Grupo/Subgrupo/Capa`). Esa
     ruta vale como identificador en CUALQUIER tool que pida una capa, y hace falta
@@ -984,7 +1003,7 @@ def list_layers() -> dict:
     Con varias candidatas, el mismo error con sus rutas.
     Un data frame vacío devuelve `num: 0`, no un error.
     """
-    return _client.send("list_layers")
+    return _client.send("list_layers", _con_data_frame({}, data_frame))
 
 
 @mcp.tool()
@@ -1249,8 +1268,37 @@ def list_layout_elements(tipo: str = None, patron: str = None) -> dict:
     MAPSURROUND_ELEMENT, DATAFRAME_ELEMENT, GRAPHIC_ELEMENT (None = todos).
     `patron` es un comodín opcional sobre el nombre (ej. "Titulo*").
     En los elementos de texto incluye su contenido actual (`texto`).
+    Para medidas y estilo de cada elemento, `describe_layout`.
     """
     return _client.send("list_layout_elements", {"tipo": tipo, "patron": patron})
+
+
+@mcp.tool()
+def describe_layout(tipo: str = None, patron: str = None) -> dict:
+    """
+    La composición leída de la SESIÓN VIVA (también lo no guardado), con medidas y estilo:
+    lo que hace falta para calcar un plano en otra herramienta (QGIS) sin medir sobre una
+    imagen exportada. Solo lectura. Mismos filtros que `list_layout_elements` (`tipo`,
+    `patron`), también dentro de grupos.
+
+    - `pagina`: ancho, alto, unidades y orientación. Todas las medidas van en esas
+      unidades de página; tamaños de letra y anchos de línea, en puntos.
+    - Cada elemento: `nombre`, `tipo`, `grupo` y `caja` [xmin, ymin, xmax, ymax]. Los textos
+      se miden dibujados (lo que ocupan), no por su punto de anclaje. Un elemento sin
+      posición válida en la página trae `sin_posicion: true` en vez de una caja inventada.
+    - Texto: `texto` y `estilo` (fuente, tamaño, negrita, cursiva, color, alineación,
+      ángulo y `halo`).
+    - Gráfico: `forma` (rectangulo, poligono, linea, circulo, elipse, marcador), `vertices`
+      si no es un rectángulo (hasta 64), `relleno` (color, `hueco`, contorno) o `linea`.
+    - Data frame: escala, extensión, CRS; `marco` (borde: color, ancho, separación y
+      redondeo; fondo; sombra) y `cuadriculas` (intervalo, origen, `estilo`: lineas /
+      cruces / solo_marcas, marcas del borde y etiquetas con su fuente y lados).
+    - Leyenda (entradas con la fuente de capa y etiquetas), norte (fuente y carácter del
+      marcador), escala gráfica y de texto, imagen (`incrustada`, `fuente`, `tamano_px`).
+
+    Lo que ArcObjects no da para un elemento se omite, no tumba la llamada.
+    """
+    return _client.send("describe_layout", {"tipo": tipo, "patron": patron})
 
 
 @mcp.tool()
@@ -1681,12 +1729,14 @@ def list_fields(capa: str) -> dict:
 
 
 @mcp.tool()
-def get_layer_info(capa: str) -> dict:
+def get_layer_info(capa: str, data_frame: str = None) -> dict:
     """
     Detalle de una capa: tipo de geometría, CRS, extent, nº de entidades, campos y
     ruta de la fuente. Un vistazo completo antes de filtrar o simbolizar.
+
+    `data_frame` (opcional): busca la capa en ese marco, sin activarlo.
     """
-    return _client.send("get_layer_info", {"capa": capa})
+    return _client.send("get_layer_info", _con_data_frame({"capa": capa}, data_frame))
 
 
 @mcp.tool()
@@ -1864,7 +1914,7 @@ def duplicate_layer(capa: str, nombre_nuevo: str, referencia: str = None, posici
 
 
 @mcp.tool()
-def apply_symbology_from_layer(capa: str, lyr_file: str) -> dict:
+def apply_symbology_from_layer(capa: str, lyr_file: str, data_frame: str = None) -> dict:
     """
     Aplica la simbología de un archivo `.lyr` (estilos canónicos) a una capa
     del mapa. `lyr_file` es la ruta al .lyr de origen.
@@ -1883,8 +1933,11 @@ def apply_symbology_from_layer(capa: str, lyr_file: str) -> dict:
 
     Del `.lyr` se toma la primera capa del tipo que toque, aunque venga dentro de
     un grupo. Lo que NO viaja: el nombre de la capa y el etiquetado.
+
+    `data_frame` (opcional): la capa se busca en ese marco, sin activarlo.
     """
-    return _client.send("apply_symbology_from_layer", {"capa": capa, "lyr_file": lyr_file})
+    return _client.send("apply_symbology_from_layer",
+                        _con_data_frame({"capa": capa, "lyr_file": lyr_file}, data_frame))
 
 
 @mcp.tool()
@@ -2563,7 +2616,8 @@ def replace_data_source(capa: str, fuente: str) -> dict:
 
 
 @mcp.tool()
-def save_layer_as_lyr(capa: str, ruta: str, sobrescribir: bool = False) -> dict:
+def save_layer_as_lyr(capa: str, ruta: str, sobrescribir: bool = False,
+                      data_frame: str = None) -> dict:
     """
     Guarda una capa del data frame activo como fichero `.lyr`, con su simbología,
     etiquetas, definition query y transparencia; si es un GRUPO, con todo su árbol. Es el
@@ -2578,9 +2632,43 @@ def save_layer_as_lyr(capa: str, ruta: str, sobrescribir: bool = False) -> dict:
     - Las rutas de los datos se guardan absolutas.
     - También es operación de `edit_mxd_lote` (`ruta` con `{VARIABLE}` para un .lyr por
       plano); el lote guarda además el .mxd, como siempre.
+    - `data_frame` (opcional): la capa se busca en ese marco, sin activarlo (el localizador).
     """
-    return _client.send("save_layer_as_lyr", {"capa": capa, "ruta": ruta,
-                                              "sobrescribir": bool(sobrescribir)})
+    return _client.send("save_layer_as_lyr",
+                        _con_data_frame({"capa": capa, "ruta": ruta,
+                                         "sobrescribir": bool(sobrescribir)}, data_frame))
+
+
+@mcp.tool()
+def extract_picture(ruta: str, nombre: str = None, region: list = None, indice: int = None,
+                    sobrescribir: bool = False) -> dict:
+    """
+    Guarda a PNG la imagen de un elemento de imagen del layout, a su tamaño en píxeles.
+    Sirve sobre todo para la INCRUSTADA, que no tiene fichero de origen (el logo del cajetín)
+    o cuyo origen ya no existe (una firma que apuntaba al escritorio de otro equipo): sin
+    esto había que recortarla de un export a 300 ppp, con pérdida.
+
+    - `ruta`: ruta ABSOLUTA del `.png`, en una carpeta que exista. Si ya existe, error salvo
+      con `sobrescribir=True`. Se escribe a un temporal y se REABRE antes de dejarlo en su
+      sitio: si no se lee con las dimensiones de la imagen, error y no se deja nada.
+    - Qué imagen: `nombre` (el name del elemento), `region` ([xmin, ymin, xmax, ymax] en
+      unidades de página: la que tenga el centro dentro; para el logo sin nombre) o ambos.
+      Busca también dentro de los grupos (el cajetín agrupado). Si hay una sola imagen en el
+      layout no hace falta nada; si casan varias, no elige: las lista con nombre, si está
+      incrustada o enlazada, su fuente y su centro, y se desempata con `indice`.
+    - Una imagen VECTORIAL (EMF) se rechaza: solo ráster.
+    - Devuelve `ancho_px`, `alto_px`, `incrustada`, `caja` (unidades de página), y la
+      `fuente` guardada en el elemento con `fuente_existe`.
+
+    🔴 Una imagen INCRUSTADA sale sin transparencia: ArcMap la guarda dentro del .mxd como
+    BMP de 24 bits aunque el original fuera un PNG con alfa. No se pierde al extraerla, ya
+    se perdió al incrustarla; la respuesta lo avisa. Para recuperar el fondo transparente
+    hay que limpiarlo después o buscar el original.
+    """
+    params = {"ruta": ruta, "sobrescribir": bool(sobrescribir)}
+    params.update({k: v for k, v in {"nombre": nombre, "region": region, "indice": indice}.items()
+                   if v is not None})
+    return _client.send("extract_picture", params)
 
 
 def _origen_con_ole(origen):
@@ -3972,7 +4060,8 @@ def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
       rename_layer, duplicate_layer, move_layer, set_layer_visibility, set_definition_query,
       set_scale, set_extent (`coords` o `capa`), set_frame_clip, replace_data_source,
       replace_text, save_layer_as_lyr y copy_layout_elements. Actúan sobre el data frame
-      que el .mxd guardó como activo.
+      que el .mxd guardó como activo; `apply_symbology_from_layer` y `save_layer_as_lyr`
+      aceptan además `data_frame` para tocar otro (el localizador) sin cambiar el activo.
     - **Todo o nada por documento**: si falla una operación, ese .mxd no se guarda (y se dice
       cuál falló); los demás siguen.
     - `bak` (True): copia `<plano>.mxd.bak` antes de guardar.

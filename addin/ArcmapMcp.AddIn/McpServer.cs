@@ -529,6 +529,8 @@ namespace ArcmapMcp.AddIn
                 { "replace_text",               Handlers.LayoutHandlers.ReplaceText },
                 { "save_layer_as_lyr",          Handlers.LayerHandlers.SaveLayerAsLyr },
                 { "copy_layout_elements",       Handlers.CopiaElementosHandlers.CopyLayoutElements },
+                { "extract_picture",            Handlers.ImagenHandlers.ExtractPicture },
+                { "describe_layout",            Handlers.DescripcionLayoutHandlers.DescribeLayout },
             };
 
         // Comandos que ArcObjects no cubre (código arcpy arbitrario, Data Driven

@@ -56,11 +56,8 @@ namespace ArcmapMcp.AddIn.Handlers
 
         public static JObject ListLayers(JObject parameters)
         {
-            IApplication app = ArcSession.App();
-            IMxDocument doc = ArcSession.Doc(app);
-            IMap map = doc.FocusMap;
-            if (map == null)
-                throw new InvalidOperationException("No hay data frame activo.");
+            Documento doc;
+            IMap map = MapHandlers.MapaPedido(parameters, out doc);
 
             var capas = new JArray();
             // Recorrido recursivo (grupos incluidos), como arcpy ListLayers. Por el
