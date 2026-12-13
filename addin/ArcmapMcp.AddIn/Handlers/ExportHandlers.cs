@@ -198,8 +198,9 @@ namespace ArcmapMcp.AddIn.Handlers
         // Refresh pendiente). Lo que sigue sin explicar es por qué a veces sale sin él.
         private const int EPending = unchecked((int)0x8000000A);
 
-        /// <summary>Prefijo del error de E_PENDING. El servidor MCP lo reconoce (igual
-        /// que "busy: ") y reintenta; si cambia aquí, cambia en arcmap_mcp_server.py.</summary>
+        /// <summary>Prefijo del error de E_PENDING. El servidor MCP lo reconoce y reintenta
+        /// (el "busy: " NO lo reintenta: se lo devuelve al llamante, que decide); si cambia
+        /// aquí, cambia en arcmap_mcp_server.py.</summary>
         internal const string Dibujando = "dibujando: ";
 
         internal static bool EsPendiente(Exception ex)

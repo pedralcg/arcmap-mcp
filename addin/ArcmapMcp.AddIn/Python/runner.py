@@ -552,17 +552,41 @@ def op_list_ddp(job):
 def op_export_ddp(job):
     """Contrato JSON de la tool export_ddp del servidor MCP, sobre el snapshot."""
     params = job["params"]
+    # Validación ANTES de abrir el documento (C-03, revisión 2026-12-09): un `modo`
+    # desconocido exportaba el atlas entero, `valores` ganaba a `rango` en silencio, el
+    # PDF se sobrescribía sin avisar y se admitía una salida relativa.
+    salida = _u(params.get("salida") or u"")
+    if not re.match(u"^([A-Za-z]:\\\\|\\\\\\\\)", salida):
+        raise ValueError(u"'salida' tiene que ser una ruta absoluta (C:\\...\\atlas.pdf o "
+                         u"\\\\servidor\\...): «%s» no lo es." % salida)
+    if not salida.lower().endswith(".pdf"):
+        salida += u".pdf"
+    dpi = int(params.get("dpi") or 300)
+    if not 24 <= dpi <= 600:
+        raise ValueError(u"'dpi' admite de 24 a 600 (ArcMap es un proceso de 32 bits: más "
+                         u"no es un export lento, es quedarse sin memoria). Pedido: %d." % dpi)
+    modo_pedido = params.get("modo")
+    modo = (modo_pedido or "ALL").upper()
+    if modo not in ("ALL", "CURRENT"):
+        raise ValueError(u"'modo' es ALL o CURRENT (pedido: «%s»). Para páginas sueltas usa "
+                         u"'rango' o 'valores'." % _u(modo_pedido))
+    rango = params.get("rango")
+    valores = params.get("valores")
+    if rango and valores:
+        raise ValueError(u"Pasa 'rango' o 'valores', no los dos.")
+    if (rango or valores) and modo == "CURRENT":
+        raise ValueError(u"modo='CURRENT' es solo la página activa: no va con 'rango' ni 'valores'.")
+    un_por_pagina = bool(params.get("un_pdf_por_pagina", False))
+    sobrescribir = bool(params.get("sobrescribir", False))
+    sobrescrito = False
+    if not un_por_pagina and os.path.exists(salida):
+        if not sobrescribir:
+            raise ValueError(u"Ya existe «%s» y no se sobrescribe: pasa sobrescribir=True o "
+                             u"elige otra salida." % salida)
+        sobrescrito = True
     mxd = _abrir_mxd(job)
     try:
         ddp = _get_ddp(mxd)
-        salida = params["salida"]
-        if not salida.lower().endswith(".pdf"):
-            salida += ".pdf"
-        dpi = int(params.get("dpi", 300))
-        modo = (params.get("modo") or "ALL").upper()
-        rango = params.get("rango")
-        valores = params.get("valores")
-        un_por_pagina = bool(params.get("un_pdf_por_pagina", False))
 
         page_range_string = u""
         no_encontrados = []
@@ -601,7 +625,7 @@ def op_export_ddp(job):
             num = 1
         else:
             num = _contar_paginas_rango(page_range_string)
-        out = {"salida": salida, "modo_efectivo": range_type,
+        out = {"salida": salida, "modo_efectivo": range_type, "sobrescrito": sobrescrito,
                "page_range": page_range_string, "num": num,
                "un_pdf_por_pagina": un_por_pagina, "dpi": dpi,
                "valores_no_encontrados": no_encontrados}

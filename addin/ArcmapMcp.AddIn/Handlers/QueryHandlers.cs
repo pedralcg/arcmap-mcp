@@ -170,6 +170,12 @@ namespace ArcmapMcp.AddIn.Handlers
                 return n;
             }
 
+            return ContarTotal(lyr, where);
+        }
+
+        /// <summary>Total de la capa honrando la definition query, SIN mirar la selección.</summary>
+        private static int ContarTotal(ILayer lyr, string where)
+        {
             ITable tabla = TablaDeCapa(lyr);
             IFeatureLayerDefinition def = lyr as IFeatureLayerDefinition;
             string combinado = DataAccess.CombinarWhere(
@@ -178,6 +184,14 @@ namespace ArcmapMcp.AddIn.Handlers
             if (!string.IsNullOrEmpty(combinado))
                 filtro = new QueryFilterClass { WhereClause = combinado };
             return tabla.RowCount(filtro);
+        }
+
+        /// <summary>Entidades seleccionadas en la capa (0 si no hay selección o no admite).</summary>
+        private static int Seleccionadas(ILayer lyr)
+        {
+            IFeatureSelection fsel = lyr as IFeatureSelection;
+            try { return fsel != null && fsel.SelectionSet != null ? fsel.SelectionSet.Count : 0; }
+            catch { return 0; }
         }
 
         private static void RefrescarSeleccion(IMxDocument doc, IMap map)
@@ -305,7 +319,7 @@ namespace ArcmapMcp.AddIn.Handlers
             foreach (object v in lista)
                 valores.Add(DataAccess.ValorAJson(v));
 
-            return Protocol.Result(new JObject
+            var res = new JObject
             {
                 ["capa"] = lyr.Name,
                 ["campo"] = campo,
@@ -313,7 +327,18 @@ namespace ArcmapMcp.AddIn.Handlers
                 ["max_valores"] = maxValores,
                 ["truncado"] = truncado,
                 ["valores"] = valores
-            });
+            };
+            // Con selección se recorren solo las seleccionadas, como en ArcMap. No lo decía, y
+            // una serie «un plano por valor» salía corta: 1 valor de 13 (H-03, revisión 2026-12-09).
+            int sel = Seleccionadas(lyr);
+            res["sobre_seleccion"] = sel > 0;
+            if (sel > 0)
+            {
+                res["seleccionadas"] = sel;
+                res["aviso"] = "Solo los valores de las " + sel + " entidades seleccionadas. Para los de"
+                    + " toda la capa, quita antes la selección (clear_selection).";
+            }
+            return Protocol.Result(res);
         }
 
         public static JObject CountFeatures(JObject parameters)
@@ -393,7 +418,7 @@ namespace ArcmapMcp.AddIn.Handlers
                 catch { /* fuente rota: seguir con lo que haya */ }
                 try
                 {
-                    num = ContarFeatures(lyr, null);
+                    num = ContarTotal(lyr, null);
                 }
                 catch { }
                 try
@@ -451,7 +476,10 @@ namespace ArcmapMcp.AddIn.Handlers
                 ["extent"] = ext,
                 ["num_features"] = num,
                 ["campos"] = campos,
-                ["fuente"] = fuente
+                ["fuente"] = fuente,
+                // num_features es el total de la capa (con su definition query), como su
+                // extent: antes devolvía las seleccionadas sin decirlo (H-02).
+                ["seleccionadas"] = fl != null ? Seleccionadas(lyr) : 0
             });
         }
 

@@ -1389,6 +1389,25 @@ if enviar("run_geoprocessing", {"tool": "management.AddJoin",
         distintas = False
     comprobar("where sobre campo unido: se acepta y ArcMap lo dibuja (PNG 'A' != 'Z')",
               (ok_a or {}).get("ok") and distintas)
+    # 2.20.0 (H-07): por_valor sobre el campo unido. Con la 2.19.0 se rechazaba 'tabla.CAMPO' y
+    # con el nombre corto el filtro salia sin cualificar, que ArcMap no rotula.
+    pv = resultado_de(t("set_labels", {"capa": "regresion_union", "where": "",
+                                       "por_valor": {"campo": "Unico",
+                                                     "colores": {"A": "#FF0000", "T": "#0000FF"}}},
+                        nota="(por_valor con el nombre corto del campo unido)")) or {}
+    filtros = [c.get("filtro") for c in (pv.get("por_valor") or [])]
+    comprobar("por_valor unido: filtros con el nombre cualificado",
+              filtros == ["union_regresion.csv.Unico = 'A'", "union_regresion.csv.Unico = 'T'"], str(filtros))
+    png_pv = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "por_valor_union.png"
+    t("export_view_png", {"salida": png_pv, "dpi": 72})
+    try:
+        rotula = huella(png_pv) != huella(png_z)
+    except OSError:
+        rotula = False
+    comprobar("por_valor unido: ArcMap lo rotula (PNG distinto del que no casa)", rotula)
+    t("set_labels", {"capa": "regresion_union", "por_valor": {"campo": "union_regresion.csv.Unico",
+                                                              "colores": {"A": "#00AA00"}}},
+      nota="(por_valor con el nombre cualificado)")
 else:
     comprobar("AddJoin para la prueba de la union", False)
 t("remove_layer", {"capa": "regresion_union"})
@@ -1964,7 +1983,51 @@ vals = r.get("valores") or []
 comprobar("uv decimal simple: ordenado como numero y las 24 dibujadas",
           len(vals) == 24 and (r.get("dibujo") or {}).get("con_su_clase") == 24
           and vals[:2] == ["223469,308", "462160,632"] and vals[-1] == "86647873,37", str(vals[:3]))
+# Sesion 2 (H-04, H-08, H-14): una edicion que falla a mitad no deja nada cambiado. Control: con
+# la 2.19.0 el encabezado se quedaba puesto, el data frame recortado y la leyenda con la fuente.
+enc0 = (resultado_de(enviar("edit_symbol", {"capa": "regresion_decimal"})) or {}).get("encabezado")
+t("edit_symbol", {"capa": "regresion_decimal", "encabezado": "Cambiado_2200", "categoria": "NoExiste_2200",
+                  "color_borde": "#00FF00"}, espera_ok=False, nota="(falla en la categoria)")
+enc1 = (resultado_de(enviar("edit_symbol", {"capa": "regresion_decimal"})) or {}).get("encabezado")
+comprobar("edit_symbol que falla no deja el encabezado cambiado", enc1 == enc0, "%r -> %r" % (enc0, enc1))
+clip0 = (resultado_de(enviar("set_frame_clip", {})) or {}).get("recorte")
+t("set_frame_clip", {"capa": "regresion_decimal", "excluir": ["NoExiste_2200"]}, espera_ok=False,
+  nota="(capa de excluir que no hay)")
+clip1 = (resultado_de(enviar("set_frame_clip", {})) or {}).get("recorte")
+comprobar("set_frame_clip que falla no deja el recorte puesto", clip1 == clip0, "%r -> %r" % (clip0, clip1))
+ley0 = json.dumps(resultado_de(enviar("set_legend", {})), sort_keys=True)
+r = t("set_legend", {"fuente": "Fuente_Que_No_Existe_2200", "tamano": 7}, espera_ok=False,
+      nota="(fuente no instalada)")
+ley1 = json.dumps(resultado_de(enviar("set_legend", {})), sort_keys=True)
+comprobar("set_legend con fuente no instalada: error antes de tocar nada",
+          "no est" in str((r or {}).get("error")) and ley0 == ley1, str((r or {}).get("error"))[:110])
 t("remove_layer", {"capa": "regresion_decimal"})
+
+# Encuadre con definition query (H-01) y lecturas con seleccion (H-02, H-03). Control: con la
+# 2.19.0 zoom_to_layer da la misma escala con y sin query, get_layer_info.num_features da las
+# seleccionadas y get_unique_values recorre solo la seleccion sin decirlo.
+sys.stdout.write("--- 2.20.0: encuadre con definition query y lecturas con seleccion ---" + chr(10))
+t("add_layer", {"fuente": VEC, "nombre": "regresion_dq"})
+esc_total = (resultado_de(t("zoom_to_layer", {"nombre": "regresion_dq"}, nota="(sin query)")) or {}).get("escala")
+t("set_definition_query", {"capa": "regresion_dq", "query": "\"Municipio\" = 'Aledo'"})
+esc_dq = (resultado_de(t("zoom_to_layer", {"nombre": "regresion_dq"}, nota="(con query a un municipio)"))
+          or {}).get("escala")
+comprobar("zoom_to_layer con definition query encuadra lo que deja pasar (escala menor)",
+          bool(esc_total and esc_dq and esc_dq < esc_total / 2), "%s -> %s" % (esc_total, esc_dq))
+t("set_definition_query", {"capa": "regresion_dq", "query": "\"Municipio\" = 'NoExiste_2200'"})
+r = t("zoom_to_layer", {"nombre": "regresion_dq"}, espera_ok=False, nota="(query que no deja pasar nada)")
+comprobar("zoom_to_layer: query vacia lo dice", "ninguna entidad" in str((r or {}).get("error")), str(r)[:110])
+t("set_definition_query", {"capa": "regresion_dq", "query": ""})
+t("select_by_attribute", {"capa": "regresion_dq", "where": "\"Municipio\" = 'Aledo'"})
+info = resultado_de(t("get_layer_info", {"capa": "regresion_dq"}, nota="(con seleccion)")) or {}
+comprobar("get_layer_info: num_features es el total y dice las seleccionadas",
+          info.get("num_features") == 24 and (info.get("seleccionadas") or 0) >= 1, str(info)[:110])
+uv = resultado_de(t("get_unique_values", {"capa": "regresion_dq", "campo": "Municipio"},
+                    nota="(con seleccion)")) or {}
+comprobar("get_unique_values: avisa de que lee solo la seleccion",
+          uv.get("sobre_seleccion") is True and "selecci" in (uv.get("aviso") or ""), str(uv)[:110])
+t("clear_selection", {"capa": "regresion_dq"})
+t("remove_layer", {"capa": "regresion_dq"})
 
 LYR_BORDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
                          "borde_nulo_color_negro.lyr")

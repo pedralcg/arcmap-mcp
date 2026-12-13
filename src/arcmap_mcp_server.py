@@ -78,28 +78,39 @@ class _Espera(int):
     separar. Es un `int` de verdad, así que `socket.settimeout` lo traga igual.
     """
 
-    def __new__(cls, variable, defecto):
-        espera = super().__new__(cls, int(os.environ.get(variable, str(defecto))))
+    def __new__(cls, variable, defecto, margen=0, minimo=0):
+        espera = super().__new__(cls, max(_entero_entorno(variable, defecto), minimo) + margen)
         espera.variable = variable
         return espera
 
 
-TIMEOUT = _Espera("ARCMAP_BRIDGE_TIMEOUT", 60)  # tools rápidas
+def _entero_entorno(variable, defecto):
+    """Segundos de una variable de entorno; ilegible o <= 0, el defecto (como el add-in)."""
+    try:
+        v = int(os.environ.get(variable, ""))
+    except ValueError:
+        return defecto
+    return v if v > 0 else defecto
+
+
+# Desde la 2.20.0 cada variable es el tope DEL ADD-IN, que la lee igual (McpServer.cs), y el
+# servidor espera ese tope más un margen: así vence siempre primero el add-in, que responde
+# un error que dice qué pasó, y no un corte mudo de socket. Antes el add-in tenía constantes
+# y subir estas variables solo alargaba la espera de aquí (N-03, revisión 2026-12-09). Como
+# el puerto: la misma variable en los dos extremos.
+TIMEOUT = _Espera("ARCMAP_BRIDGE_TIMEOUT", 60, margen=5)  # tools rápidas (antes 60/60: empate)
 # Comandos LARGOS que el add-in atiende en el hilo de ArcMap (exports de layout,
-# run_geoprocessing, calculate_geometry): allí su tope es LongHandlerTimeout, 1800 s.
-# 1860 = 1800 + un minuto de margen. Antes valía 1800 clavados y el empate lo ganaba
-# el socket.
-GP_TIMEOUT = _Espera("ARCMAP_GP_TIMEOUT", 1860)  # 30 min + margen
-# Comandos que el add-in despacha a un handler de FONDO (las 3 de Data Driven Pages
-# y las 5 ambientales): ahí el peor caso legítimo no es un solo tope, es una suma.
-# DDP paga snapshot del documento (hasta 600 s) + subprocess del runner (1800 s) =
-# 2400 s; las ambientales, subprocess (1800 s) + el paso STA de añadir-al-mapa (60 s).
-# Por encima de todo eso el add-in tiene un techo de seguridad de 2700 s
-# (FondoTimeout) que SIEMPRE responde algo, así que el margen se cuenta sobre él.
-FONDO_TIMEOUT = _Espera("ARCMAP_FONDO_TIMEOUT", 2760)  # 2700 del add-in + margen
+# run_geoprocessing, calculate_geometry).
+GP_TIMEOUT = _Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)
+# Comandos que el add-in despacha a un handler de FONDO (las 3 de Data Driven Pages y las
+# 5 ambientales): su techo es el mayor entre ARCMAP_FONDO_TIMEOUT (2700) y snapshot (600) +
+# subprocess (ARCMAP_SUBPROCESS_TIMEOUT, 1800) + 300, para que subir el subprocess no suelte
+# el candado con el runner vivo (N-04).
+FONDO_TIMEOUT = _Espera("ARCMAP_FONDO_TIMEOUT", 2700, margen=60,
+                        minimo=600 + _entero_entorno("ARCMAP_SUBPROCESS_TIMEOUT", 1800) + 300)
 # Guardar el documento: el add-in le da 600 s (un .mxd con decenas de capas y ráster
 # pesado no se escribe en 60).
-SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 630)
+SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 600, margen=30)
 # execute_arcpy es interactivo y NO debe esperar 30 min: a los 120 s el cliente MCP
 # ya ha dado la llamada por colgada, así que un techo alto solo sirve para que el
 # fallo no tenga forma de error (nos costó las sesiones del 27-jul y del 29-jul).
@@ -107,13 +118,14 @@ SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 630)
 # primero el timeout del add-in, que mata el subproceso y devuelve un error que dice
 # en qué FASE se quedó el runner, en vez de un corte mudo de socket que además deja
 # el runner huérfano vivo (y un runner huérfano impide cerrar ArcMap).
-EXEC_TIMEOUT = _Espera("ARCMAP_EXEC_TIMEOUT_CLIENTE", 930)
-# El par 930/900 solo cuadra cuando la copia del documento es instantánea (copia del
-# .mxd del disco, el caso normal). Con `serializar_sesion=True` el add-in gasta hasta
-# 600 s (SnapshotTimeout) en SaveAsDocument ANTES de que empiecen a contar sus 900 s:
-# peor caso 1500 s, y con 930 aquí volvía a ganar el corte mudo de socket. Se le da
-# presupuesto propio en vez de subir el de todas las llamadas, que son interactivas.
-EXEC_SESION_TIMEOUT = _Espera("ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE", 1560)  # 600 + 900 + margen
+# ARCMAP_EXEC_TIMEOUT_CLIENTE, si está, manda (compatibilidad con quien ya la usaba).
+EXEC_TIMEOUT = _Espera("ARCMAP_EXEC_TIMEOUT_CLIENTE", _entero_entorno("ARCMAP_EXEC_TIMEOUT", 900) + 30)
+# El par cliente/add-in solo cuadra cuando la copia del documento es instantánea (copia
+# del .mxd del disco, el caso normal). Con `serializar_sesion=True` el add-in gasta hasta
+# 600 s (SnapshotTimeout) en SaveAsDocument ANTES de que empiecen a contar los del
+# runner: se le da presupuesto propio en vez de subir el de todas las llamadas.
+EXEC_SESION_TIMEOUT = _Espera("ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE",
+                              600 + _entero_entorno("ARCMAP_EXEC_TIMEOUT", 900) + 60)
 # Cuánto se deja dibujar a ArcMap cuando un export llega con el mapa aún pintando
 # (E_PENDING). La espera va AQUÍ, fuera de ArcMap, a propósito: ver _exportar.
 ESPERA_DIBUJO = _Espera("ARCMAP_ESPERA_DIBUJO", 120)
@@ -955,6 +967,11 @@ def ping() -> dict:
     ArcMap ocupado por otra cosa (un geoproceso lanzado a mano, un diálogo modal):
     entonces espera al hilo y puede acabar en timeout. Que no responda nunca es señal
     de puente caído, no de puente ocupado.
+
+    Desde la 2.20.0 también el SERVIDOR lo atiende mientras otra herramienta está en
+    marcha: las herramientas corren en hilos y `ping` no hace cola detrás de ellas
+    (antes esperaba a que acabara la herramienta en curso, así que «llamar a ping
+    ahora» no era posible desde el mismo cliente).
     """
     return _client.send("ping")
 
@@ -1238,7 +1255,7 @@ def list_ddp(max_valores: int = 500) -> dict:
 @mcp.tool()
 def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
                valores: list = None, un_pdf_por_pagina: bool = False,
-               dpi: int = 300) -> dict:
+               dpi: int = 300, sobrescribir: bool = False) -> dict:
     """
     Exporta el atlas (Data Driven Pages) a PDF.
 
@@ -1249,7 +1266,15 @@ def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
       - `valores=[...]`   : por valores del campo índice (ej. expedientes concretos);
                             se convierten a IDs de página automáticamente.
     `un_pdf_por_pagina=False` -> un único PDF multipágina; True -> un PDF por página
-    (nombrado por el valor del índice). `dpi` resolución (300 por defecto).
+    (nombrado por el valor del índice). `dpi` resolución (300 por defecto, de 24 a 600).
+    `salida` es una ruta absoluta. Un PDF que ya existe no se sobrescribe sin
+    `sobrescribir=True` (la respuesta dice `sobrescrito`). Un `modo` que no sea ALL o
+    CURRENT, o `rango` y `valores` a la vez, se rechazan.
+
+    **Lee el .mxd GUARDADO en disco**, no la sesión: lo cambiado sin guardar (un
+    `set_text_element`, una capa encendida) no sale en el PDF. Guarda antes con
+    `save_mxd`; la respuesta lo recuerda con `aviso_documento`. Lo mismo vale para
+    `list_ddp` y `goto_ddp_page`.
 
     Con `valores`, los que NO existan en la capa índice vuelven listados en
     `valores_no_encontrados` y con un `aviso`: la exportación sigue con los que sí
@@ -1261,7 +1286,7 @@ def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
     """
     return _client.send("export_ddp", {
         "salida": salida, "modo": modo, "rango": rango, "valores": valores,
-        "un_pdf_por_pagina": un_pdf_por_pagina, "dpi": dpi,
+        "un_pdf_por_pagina": un_pdf_por_pagina, "dpi": dpi, "sobrescribir": sobrescribir,
     }, timeout=FONDO_TIMEOUT)
 
 
@@ -1711,6 +1736,10 @@ def get_unique_values(capa: str, campo: str, where: str = None,
     lee en el hilo de ArcMap, y pedir un campo casi único (OBJECTID, una coordenada)
     sobre una capa regional lo dejaba congelado hasta el final. Si se corta, la
     respuesta trae `truncado: true`: nunca se recorta en silencio.
+
+    Con entidades seleccionadas recorre SOLO la selección, como ArcMap: la respuesta lo
+    dice con `sobre_seleccion`, `seleccionadas` y un `aviso`. Para los valores de toda la
+    capa, `clear_selection` antes.
     """
     return _client.send("get_unique_values", {"capa": capa, "campo": campo,
                                               "where": where, "max_valores": max_valores})
@@ -1739,6 +1768,10 @@ def get_layer_info(capa: str, data_frame: str = None) -> dict:
     """
     Detalle de una capa: tipo de geometría, CRS, extent, nº de entidades, campos y
     ruta de la fuente. Un vistazo completo antes de filtrar o simbolizar.
+
+    `num_features` es el total de la capa con su definition query, sin mirar la
+    selección (como `extent`); `seleccionadas` dice cuántas hay seleccionadas. Para
+    contar dentro de la selección, `count_features`.
 
     `data_frame` (opcional): busca la capa en ese marco, sin activarlo.
     """
@@ -4109,6 +4142,26 @@ def _mxd_abierto_en_arcmap():
     return abierto, titulos
 
 
+def _es_documento_abierto(ruta, abierto, titulos):
+    """¿`ruta` es un documento abierto en algún ArcMap?
+
+    El del puente se compara como FICHERO (samefile), no como texto: el mismo .mxd pedido por
+    UNC, por unidad mapeada o con nombre 8.3 pasaba. Y los títulos de ventana se miran
+    SIEMPRE: antes solo sin puente, así que un segundo ArcMap sin puente con ese documento
+    abierto no frenaba nada (C-05, revisión 2026-12-09). Por título se compara el nombre: con
+    otro documento del mismo nombre abierto, frena también (mejor eso que pisar uno abierto).
+    """
+    if abierto:
+        try:
+            if os.path.samefile(ruta, abierto):
+                return True
+        except OSError:
+            if os.path.normcase(os.path.realpath(ruta)) == os.path.normcase(os.path.realpath(abierto)):
+                return True
+    nombre = os.path.basename(ruta).lower()
+    return any(t.lower().startswith(nombre) or t.lower().startswith(nombre[:-4] + " ") for t in titulos)
+
+
 @mcp.tool()
 def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
                   timeout_por_documento: int = 600, corte_sin_cpu: int = 120,
@@ -4280,9 +4333,7 @@ def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
                                  " Para este plano: open_mxd + las herramientas + save_mxd." % n_ole)
                 resumen["fallidos"] += 1
                 continue
-            nombre = os.path.basename(ruta).lower()
-            if os.path.normcase(ruta) == abierto or (abierto is None and any(
-                    t.lower().startswith(nombre) or t.lower().startswith(nombre[:-4] + " ") for t in titulos)):
+            if _es_documento_abierto(ruta, abierto, titulos):
                 fila["error"] = ("no se toca: es el documento abierto en ArcMap, y el siguiente save_mxd pisaría lo"
                                  " hecho. Usa las herramientas vivas sobre él, o ciérralo antes.")
                 resumen["fallidos"] += 1
@@ -4326,6 +4377,16 @@ _VARIABLE_LOTE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 def _clave_mxd(ruta):
     return os.path.normcase(os.path.abspath(os.path.expandvars(str(ruta))))
+
+
+def _parametros_de_tool(tool):
+    """Los parámetros que admite una herramienta, sacados de su firma: la misma lista que
+    valida la llamada en vivo, sin copiarla a mano para el lote."""
+    import inspect
+    funcion = globals().get(tool)
+    if funcion is None:
+        return None
+    return set(inspect.signature(funcion).parameters)
 
 
 def _planes_lote(mxds, comunes, por_mxd, variables, sin_ops_vale=frozenset()):
@@ -4379,6 +4440,16 @@ def _planes_lote(mxds, comunes, por_mxd, variables, sin_ops_vale=frozenset()):
                 raise ValueError("operaciones[%d] de %s: %r no es una operación del lote. Admitidas: %s."
                                  % (i, mxd, op.get("tool") if isinstance(op, dict) else op,
                                     ", ".join(OPERACIONES_LOTE)))
+            # Una clave mal escrita («tamanio») daba ok, guardaba y `verificado: true` sin
+            # cambiar nada: un lote de cien planos «hecho» que no hizo nada (C-04, revisión
+            # 2026-12-09). En vivo lo rechaza la propia tool.
+            validas = _parametros_de_tool(op["tool"])
+            if validas is not None:
+                desconocidas = sorted(k for k in op if k != "tool" and k not in validas)
+                if desconocidas:
+                    raise ValueError("operaciones[%d] de %s (%s): %s no es un parámetro de la herramienta. "
+                                     "Admite: %s." % (i, mxd, op["tool"], ", ".join(desconocidas),
+                                                      ", ".join(sorted(validas))))
         faltan = set()
         ops = sustituir(ops, vars_.get(clave, {}), mxd, faltan)
         if faltan:
@@ -4820,6 +4891,58 @@ def _argumentos_estrictos(servidor):
 
 
 _argumentos_estrictos(mcp)
+
+
+# --------------------------------------------------------------------------- #
+# Herramientas en hilos.
+#
+# Las herramientas son `def` síncronas y FastMCP las ejecutaba DENTRO del bucle de
+# eventos: mientras una tardaba (un export que espera hasta 120 s al dibujado, un
+# execute_arcpy de minutos), ese servidor no atendía ni `ping`, ni el ping del
+# protocolo, ni una cancelación (N-02b, revisión 2026-12-09: medido por stdio, `ping`
+# esperando detrás de un `refresh`). Ahora cada llamada va a un hilo.
+#
+# La FILA hacia el puente se conserva: dos herramientas pedidas a la vez siguen
+# esperando su turno en el servidor, como antes, en vez de recibir `busy` del add-in.
+# Solo `ping` se salta la fila, que es para lo que existe.
+# --------------------------------------------------------------------------- #
+
+import functools  # noqa: E402
+import threading  # noqa: E402
+
+_FILA_PUENTE = threading.Lock()
+_FUERA_DE_LA_FILA = frozenset({"ping"})
+
+
+def _tools_en_hilos(servidor):
+    """Envuelve cada herramienta síncrona en una corrutina que la ejecuta en un hilo.
+
+    Toca atributos internos de FastMCP (`Tool.fn`, `Tool.is_async`), como
+    `_argumentos_estrictos`: `test_client_protocol` comprueba que sigue funcionando.
+    """
+    import anyio
+
+    for tool in servidor._tool_manager.list_tools():
+        if tool.is_async:
+            continue
+        original = tool.fn
+        en_fila = tool.name not in _FUERA_DE_LA_FILA
+
+        def llamar(__original=original, __en_fila=en_fila, **argumentos):
+            if not __en_fila:
+                return __original(**argumentos)
+            with _FILA_PUENTE:
+                return __original(**argumentos)
+
+        async def en_hilo(__llamar=llamar, **argumentos):
+            return await anyio.to_thread.run_sync(functools.partial(__llamar, **argumentos))
+
+        functools.update_wrapper(en_hilo, original)
+        tool.fn = en_hilo
+        tool.is_async = True
+
+
+_tools_en_hilos(mcp)
 
 
 if __name__ == "__main__":

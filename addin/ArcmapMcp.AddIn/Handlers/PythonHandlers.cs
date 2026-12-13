@@ -31,7 +31,7 @@ namespace ArcmapMcp.AddIn.Handlers
     /// </summary>
     internal static class PythonHandlers
     {
-        private static readonly TimeSpan SubprocessTimeout = LeerTimeout("ARCMAP_SUBPROCESS_TIMEOUT", 1800);
+        internal static readonly TimeSpan SubprocessTimeout = LeerTimeout("ARCMAP_SUBPROCESS_TIMEOUT", 1800);
         private static readonly TimeSpan StaStepTimeout = TimeSpan.FromSeconds(60);
 
         // Margen para que los pipes del runner den EOF una vez el proceso ya ha salido.
@@ -192,7 +192,7 @@ namespace ArcmapMcp.AddIn.Handlers
 
         /// <summary>Timeout en segundos desde variable de entorno, con defecto.
         /// Un valor ilegible o &lt;= 0 no rompe el add-in: se usa el defecto.</summary>
-        private static TimeSpan LeerTimeout(string variable, int defectoSegundos)
+        internal static TimeSpan LeerTimeout(string variable, int defectoSegundos)
         {
             int segundos;
             string bruto = Environment.GetEnvironmentVariable(variable);
@@ -204,7 +204,7 @@ namespace ArcmapMcp.AddIn.Handlers
         // Copiar el documento (SaveAsDocument) es lo unico que puede tardar de verdad
         // en el hilo STA: un mxd con decenas de capas y rasters pesados se va a varios
         // minutos, y durante ese rato ArcMap parece colgado y el puente, muerto.
-        private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(600);
+        internal static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(600);
 
         private const string AvisoSnapshot =
             "execute_arcpy corre fuera del proceso de ArcMap, sobre una COPIA del documento: lecturas, "
@@ -871,7 +871,15 @@ namespace ArcmapMcp.AddIn.Handlers
                 JObject r = RunJob(op, parameters, snap.Ruta, timeout, snap.Original);
                 JObject res = r["result"] as JObject;
                 if (res != null)
+                {
                     res["snapshot_via"] = snap.Via;
+                    // Las de Data Driven Pages leen el .mxd GUARDADO: set_text_element +
+                    // export_ddp sin save_mxd daba ok y un atlas con el texto viejo (C-02,
+                    // revisión 2026-12-09). execute_arcpy lleva su propio aviso.
+                    if (op != "execute_code" && snap.Via != ViaSesion)
+                        res["aviso_documento"] = "Trabaja sobre el .mxd GUARDADO EN DISCO: lo que hayas"
+                            + " cambiado en la sesión sin guardar no está aquí. Guarda antes con save_mxd.";
+                }
                 return r;
             }
             finally

@@ -487,7 +487,7 @@ namespace ArcmapMcp.AddIn.Handlers
             else if (!string.IsNullOrEmpty(capa))
             {
                 ILayer lyr = FindLayer(map, capa);
-                ext = ExtentSeleccion(lyr) ?? lyr.AreaOfInterest;
+                ext = ExtentSeleccion(lyr) ?? ExtentCapa(lyr);
                 if (ext == null || ext.IsEmpty)
                     throw new InvalidOperationException("La capa no tiene extent utilizable: " + capa);
                 ext = ProyectarAlMapa(ext, map);
@@ -579,6 +579,47 @@ namespace ArcmapMcp.AddIn.Handlers
         /// las geometrías vienen en el CRS de la fuente, así que con una capa en
         /// geográficas y el data frame en UTM el encuadre caía en el origen. Se le
         /// asigna el CRS de la fuente aquí y quien lo use lo proyecta al del mapa.</summary>
+        /// <summary>
+        /// Extensión de lo que la capa DIBUJA: con definition query, la de las entidades que
+        /// deja pasar; sin ella, AreaOfInterest. Antes se encuadraba siempre la capa entera,
+        /// y una capa filtrada a un monte encuadraba toda la región (H-01, revisión
+        /// 2026-12-09). IFeatureLayer.Search aplica la definition query de la capa.
+        /// </summary>
+        internal static IEnvelope ExtentCapa(ILayer lyr)
+        {
+            IFeatureLayerDefinition def = lyr as IFeatureLayerDefinition;
+            IFeatureLayer fl = lyr as IFeatureLayer;
+            if (def == null || fl == null || fl.FeatureClass == null
+                || string.IsNullOrEmpty(def.DefinitionExpression))
+                return lyr.AreaOfInterest;
+            IFeatureCursor cursor = null;
+            try
+            {
+                IQueryFilter filtro = new QueryFilterClass { SubFields = fl.FeatureClass.ShapeFieldName };
+                cursor = fl.Search(filtro, true);
+                IEnvelope acumulado = new EnvelopeClass();
+                acumulado.SetEmpty();
+                IFeature f;
+                while ((f = cursor.NextFeature()) != null)
+                {
+                    if (f.Shape == null || f.Shape.IsEmpty)
+                        continue;
+                    acumulado.Union(f.Shape.Envelope);
+                }
+                if (acumulado.IsEmpty)
+                    throw new InvalidOperationException("La definition query de '" + lyr.Name + "' no deja pasar"
+                        + " ninguna entidad con geometría: no hay nada que encuadrar.");
+                IGeoDataset gds = fl.FeatureClass as IGeoDataset;
+                if (gds != null && gds.SpatialReference != null)
+                    acumulado.SpatialReference = gds.SpatialReference;
+                return acumulado;
+            }
+            finally
+            {
+                DataAccess.SoltarCom(cursor);
+            }
+        }
+
         private static IEnvelope ExtentSeleccion(ILayer lyr)
         {
             ICursor cursor = null;

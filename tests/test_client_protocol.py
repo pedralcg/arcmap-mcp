@@ -490,18 +490,23 @@ class TestNoEmpatarConElAddIn(unittest.TestCase):
 
     def test_gp_por_encima_del_tope_de_comandos_largos(self):
         tope = self._segundos("McpServer.cs",
-                              r"LongHandlerTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"LongHandlerTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_GP_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.GP_TIMEOUT), tope)
 
     def test_fondo_por_encima_del_techo_de_handlers_de_fondo(self):
         tope = self._segundos("McpServer.cs",
-                              r"FondoTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"FondoTimeout\s*=[\s\S]*?LeerTimeout\(\"ARCMAP_FONDO_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.FONDO_TIMEOUT), tope)
 
     def test_guardado_por_encima_del_tope_de_guardado(self):
         tope = self._segundos("McpServer.cs",
-                              r"GuardadoTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"GuardadoTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_SAVE_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.SAVE_TIMEOUT), tope)
+
+    def test_corto_por_encima_del_tope_por_defecto(self):
+        tope = self._segundos("McpServer.cs",
+                              r"HandlerTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_BRIDGE_TIMEOUT\",\s*(\d+)\)")
+        self.assertGreater(int(servidor.TIMEOUT), tope)
 
     def test_exec_por_encima_del_tope_de_execute(self):
         tope = self._segundos(os.path.join("Handlers", "PythonHandlers.cs"),
@@ -2639,6 +2644,118 @@ class TestCapturaConAviso(unittest.TestCase):
     def test_sin_aviso_solo_la_imagen(self):
         self._con_respuesta({"imagen_b64": self.PNG, "modo": "vista"})
         self.assertIsInstance(servidor.get_canvas_screenshot("vista"), servidor.Image)
+
+
+class LoteRechazaClavesDesconocidas(unittest.TestCase):
+    """C-04 (revisión 2026-12-09): `{"tool": "set_legend", "tamanio": 8}` daba ok y
+    `verificado: true` sin cambiar nada."""
+
+    def test_clave_mal_escrita_es_error(self):
+        with self.assertRaises(ValueError) as cm:
+            servidor._planes_lote([r"C:\a\plano.mxd"], [{"tool": "set_legend", "tamanio": 8}], {}, {})
+        self.assertIn("tamanio", str(cm.exception))
+        self.assertIn("tamano", str(cm.exception))
+
+    def test_claves_validas_pasan(self):
+        planes = servidor._planes_lote([r"C:\a\plano.mxd"],
+                                       [{"tool": "set_legend", "tamano": 8, "fuente": "Arial"}], {}, {})
+        self.assertEqual(planes[0][0]["tamano"], 8)
+
+    def test_todas_las_operaciones_tienen_firma(self):
+        for tool in servidor.OPERACIONES_LOTE:
+            self.assertIsNotNone(servidor._parametros_de_tool(tool), tool)
+
+
+class LoteDocumentoAbierto(unittest.TestCase):
+    """C-05 (revisión 2026-12-09)."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.mxd = os.path.join(self.dir, "Plano_01.mxd")
+        with open(self.mxd, "wb") as f:
+            f.write(b"x")
+
+    def test_mismo_fichero_por_otra_ruta(self):
+        # Mismo fichero escrito de otra forma (mayúsculas y un '.' de más): por texto no casaba.
+        otra = os.path.join(self.dir, ".", "PLANO_01.MXD")
+        self.assertTrue(servidor._es_documento_abierto(otra, self.mxd, []))
+
+    def test_titulo_de_otro_arcmap_aunque_haya_puente(self):
+        otro = os.path.join(self.dir, "Otro.mxd")
+        with open(otro, "wb") as f:
+            f.write(b"y")
+        self.assertTrue(servidor._es_documento_abierto(self.mxd, otro, ["Plano_01.mxd - ArcMap"]))
+
+    def test_otro_documento_no_frena(self):
+        self.assertFalse(servidor._es_documento_abierto(self.mxd, None, ["Otro.mxd - ArcMap"]))
+
+
+class HerramientasEnHilos(unittest.TestCase):
+    """N-02b (revisión 2026-12-09): las herramientas corrían en el bucle de eventos y `ping`
+    esperaba detrás de cualquier otra."""
+
+    def _lento(self, registro, solapes):
+        import time
+        en_curso = []
+
+        def send(ctype, params=None, timeout=None):
+            if ctype != "ping":
+                en_curso.append(ctype)
+                solapes.append(len(en_curso))
+                time.sleep(0.6)
+                en_curso.remove(ctype)
+            registro.append(ctype)
+            return {"ok": True, "result": {"addin": "2.20.0"}}
+        return send
+
+    def test_ping_no_espera_a_otra_herramienta(self):
+        import asyncio
+        registro, solapes = [], []
+
+        async def main():
+            lenta = asyncio.create_task(servidor.mcp.call_tool("refresh", {}))
+            await asyncio.sleep(0.15)
+            await servidor.mcp.call_tool("ping", {})
+            registro.append("ping_vuelto")
+            await lenta
+
+        with unittest.mock.patch.object(servidor._client, "send", side_effect=self._lento(registro, solapes)):
+            asyncio.run(main())
+        self.assertEqual(registro, ["ping", "ping_vuelto", "refresh"])
+
+    def test_dos_herramientas_siguen_en_fila(self):
+        import asyncio
+        registro, solapes = [], []
+
+        async def main():
+            await asyncio.gather(servidor.mcp.call_tool("refresh", {}), servidor.mcp.call_tool("refresh", {}))
+
+        with unittest.mock.patch.object(servidor._client, "send", side_effect=self._lento(registro, solapes)):
+            asyncio.run(main())
+        self.assertEqual(registro, ["refresh", "refresh"])
+        self.assertEqual(max(solapes), 1)
+
+
+class EsperasSobreElAddin(unittest.TestCase):
+    """N-03/N-04 (revisión 2026-12-09): la variable es el tope del add-in y el servidor
+    espera un margen más; el de fondo no baja de snapshot + subprocess + 300."""
+
+    def test_variable_mas_margen(self):
+        with unittest.mock.patch.dict(os.environ, {"ARCMAP_GP_TIMEOUT": "3600"}):
+            e = servidor._Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)
+        self.assertEqual((int(e), e.variable), (3660, "ARCMAP_GP_TIMEOUT"))
+
+    def test_valor_ilegible_usa_el_defecto(self):
+        with unittest.mock.patch.dict(os.environ, {"ARCMAP_GP_TIMEOUT": "mucho"}):
+            self.assertEqual(int(servidor._Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)), 1860)
+
+    def test_fondo_sube_con_el_subprocess(self):
+        e = servidor._Espera("ARCMAP_FONDO_TIMEOUT", 2700, margen=60, minimo=600 + 3600 + 300)
+        self.assertEqual(int(e), 4560)
+
+    def test_el_corto_ya_no_empata(self):
+        self.assertGreater(int(servidor.TIMEOUT), 60)
 
 
 class Python27DeArcGIS(unittest.TestCase):

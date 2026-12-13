@@ -399,10 +399,58 @@ class _MxdFalso(object):
         self.dataDrivenPages = ddp
 
 
+# Ruta absoluta que no existe: export_ddp rechaza las relativas y no sobrescribe.
+_ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode("mbcs")
+
+
 def _con_atlas(paginas):
     ddp = _DdpFalso(paginas)
     ARCPY.mapping.MapDocument = lambda ruta: _MxdFalso(ddp)
     return ddp
+
+
+def _ddp_rechaza(params, texto):
+    _con_atlas({u"EXP-01": 1})
+    try:
+        runner.op_export_ddp({"mxd": "snapshot.mxd", "params": params})
+    except ValueError as ex:
+        assert texto in unicode(ex), unicode(ex)
+        return
+    raise AssertionError("se esperaba ValueError con %r" % texto)
+
+
+@caso
+def export_ddp_rechaza_modo_desconocido():
+    """C-03 (revisión 2026-12-09): `modo="SELECTED"` exportaba el atlas entero."""
+    _ddp_rechaza({"salida": _ATLAS, "modo": "SELECTED"}, u"ALL o CURRENT")
+
+
+@caso
+def export_ddp_rechaza_rango_y_valores_a_la_vez():
+    _ddp_rechaza({"salida": _ATLAS, "rango": u"1", "valores": [u"EXP-01"]}, u"no los dos")
+
+
+@caso
+def export_ddp_rechaza_salida_relativa():
+    for mala in (u"atlas.pdf", u"C:atlas.pdf", u"\\atlas.pdf"):
+        _ddp_rechaza({"salida": mala}, u"ruta absoluta")
+
+
+@caso
+def export_ddp_no_sobrescribe_sin_permiso():
+    existente = os.path.join(_TMP, "atlas_existente.pdf").decode("mbcs")
+    with open(existente, "wb") as f:
+        f.write(b"viejo")
+    _ddp_rechaza({"salida": existente}, u"sobrescribir=True")
+    _con_atlas({u"EXP-01": 1})
+    salida = runner.op_export_ddp({"mxd": "snapshot.mxd",
+                                   "params": {"salida": existente, "sobrescribir": True}})
+    assert salida["sobrescrito"] is True, salida
+
+
+@caso
+def export_ddp_rechaza_dpi_fuera_de_rango():
+    _ddp_rechaza({"salida": _ATLAS, "dpi": 2400}, u"de 24 a 600")
 
 
 @caso
@@ -410,7 +458,7 @@ def export_ddp_delata_los_valores_que_no_existen():
     _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({
         "mxd": "snapshot.mxd",
-        "params": {"salida": "atlas.pdf", "valores": [u"EXP-01", u"EXP-99", u"EXP-02"]}})
+        "params": {"salida": _ATLAS, "valores": [u"EXP-01", u"EXP-99", u"EXP-02"]}})
     assert salida["valores_no_encontrados"] == [u"EXP-99"], salida
     # Aqui la clave SI es "aviso": el handler ExportDdp del add-in reexpide el
     # resultado del runner tal cual. El que la pisa es ExecuteArcpy, y por eso
@@ -426,7 +474,7 @@ def export_ddp_sin_fallos_no_inventa_aviso():
     _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({
         "mxd": "snapshot.mxd",
-        "params": {"salida": "atlas.pdf", "valores": [u"EXP-01", u"EXP-02"]}})
+        "params": {"salida": _ATLAS, "valores": [u"EXP-01", u"EXP-02"]}})
     assert salida["valores_no_encontrados"] == [], salida
     assert "aviso" not in salida, salida
 
@@ -436,7 +484,7 @@ def export_ddp_sigue_fallando_si_no_casa_ninguno():
     _con_atlas({u"EXP-01": 1})
     try:
         runner.op_export_ddp({"mxd": "snapshot.mxd",
-                              "params": {"salida": "atlas.pdf",
+                              "params": {"salida": _ATLAS,
                                          "valores": [u"NADA", u"TAMPOCO"]}})
     except ValueError as ex:
         assert u"Ning" in unicode(ex), unicode(ex)
@@ -448,7 +496,7 @@ def export_ddp_sigue_fallando_si_no_casa_ninguno():
 def export_ddp_modo_all_no_toca_los_valores():
     ddp = _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({"mxd": "snapshot.mxd",
-                                   "params": {"salida": "atlas.pdf"}})
+                                   "params": {"salida": _ATLAS}})
     assert salida["modo_efectivo"] == "ALL", salida
     assert salida["valores_no_encontrados"] == [], salida
     assert ddp.exportado[1] == "ALL", ddp.exportado

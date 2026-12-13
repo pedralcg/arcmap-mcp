@@ -376,11 +376,29 @@ namespace ArcmapMcp.AddIn.Handlers
             if (gfl.FeatureClass == null)
                 throw new ArgumentException("'por_valor' necesita leer los valores de la capa, y la capa está rota:"
                     + " repara su fuente antes (repair_data_source o replace_data_source).");
-            IFields campos = gfl.FeatureClass.Fields;
+            // En la tabla de VISUALIZACIÓN, con sus uniones, como el 'where': en la clase base no
+            // está `tabla.CAMPO`, y con una tabla unida el filtro de la clase tiene que ir con
+            // el nombre cualificado o no rotula nada (H-07, revisión 2026-12-09; memoria
+            // reference_arcmap_etiquetas_tabla_unida_campo_calificado). El nombre corto se
+            // resuelve al cualificado si solo hay uno que acabe así.
+            IFields campos = QueryHandlers.CamposDeCapa(gfl);
             int iCampo = campos.FindField(campo);
+            if (iCampo < 0)
+            {
+                var cualificados = new List<int>();
+                for (int k = 0; k < campos.FieldCount; k++)
+                    if (campos.get_Field(k).Name.EndsWith("." + campo, StringComparison.OrdinalIgnoreCase))
+                        cualificados.Add(k);
+                if (cualificados.Count == 1)
+                    iCampo = cualificados[0];
+                else if (cualificados.Count > 1)
+                    throw new ArgumentException("'por_valor': '" + campo + "' está en varias tablas unidas; usa el nombre"
+                        + " cualificado (tabla.CAMPO).");
+            }
             if (iCampo < 0)
                 throw new ArgumentException("'por_valor': la capa no tiene el campo '" + campo + "'.");
             IField f = campos.get_Field(iCampo);
+            campo = f.Name;
             bool esTexto = f.Type == esriFieldType.esriFieldTypeString;
 
             // Valor -> color: los de 'colores' mandan; si no, los de la simbología por valores
@@ -395,8 +413,7 @@ namespace ArcmapMcp.AddIn.Handlers
             else
             {
                 IUniqueValueRenderer uvr = gfl.Renderer as IUniqueValueRenderer;
-                if (uvr == null || uvr.FieldCount != 1
-                    || !string.Equals(uvr.get_Field(0), campo, StringComparison.OrdinalIgnoreCase))
+                if (uvr == null || uvr.FieldCount != 1 || !MismoCampo(uvr.get_Field(0), campo))
                     throw new ArgumentException("'por_valor' sin 'colores' toma los colores de la simbología, y la capa no"
                         + " está simbolizada por valores únicos de '" + campo + "'. Da 'colores': {valor: color}.");
                 for (int j = 0; j < uvr.ValueCount; j++)
@@ -415,6 +432,14 @@ namespace ArcmapMcp.AddIn.Handlers
             // solo clones deja la capa SIN ETIQUETAS en Maplex y sin error: la primera versión
             // lo hacía y lo cazó la prueba de imagen (2026-10-06). Es el patrón que funcionó
             // en los planos de una serie real.
+            // El filtro, probado contra la capa ANTES de tocar ninguna clase: un nombre que la
+            // tabla no acepta deja la clase sin rotular y sin error.
+            Func<string, string> filtroDe = valor =>
+            {
+                string delValor = campo + " = " + (esTexto ? "'" + valor.Replace("'", "''") + "'" : valor);
+                return string.IsNullOrEmpty(where) ? delValor : "(" + delValor + ") AND (" + where + ")";
+            };
+            ComprobarWhere(gfl, filtroDe(valores[0].Key));
             IAnnotateLayerProperties plantilla = Clase(col, 0);
             var clones = new List<IAnnotateLayerProperties>();
             for (int i = 1; i < valores.Count; i++)
@@ -425,8 +450,7 @@ namespace ArcmapMcp.AddIn.Handlers
                 var kv = valores[i];
                 IAnnotateLayerProperties alp = i == 0 ? plantilla : clones[i - 1];
                 alp.Class = kv.Key;
-                string delValor = campo + " = " + (esTexto ? "'" + kv.Key.Replace("'", "''") + "'" : kv.Key);
-                alp.WhereClause = string.IsNullOrEmpty(where) ? delValor : "(" + delValor + ") AND (" + where + ")";
+                alp.WhereClause = filtroDe(kv.Key);
                 ILabelEngineLayerProperties lep = alp as ILabelEngineLayerProperties;
                 if (lep != null && kv.Value != null)
                 {
@@ -442,6 +466,15 @@ namespace ArcmapMcp.AddIn.Handlers
             foreach (IAnnotateLayerProperties alp in clones)
                 col.Add(alp);
             return salida;
+        }
+
+        /// <summary>El mismo campo con o sin cualificar: «tabla.CAMPO» y «CAMPO».</summary>
+        private static bool MismoCampo(string a, string b)
+        {
+            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return a.EndsWith("." + b, StringComparison.OrdinalIgnoreCase)
+                || b.EndsWith("." + a, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>El color que «es» la categoría: el relleno, o el borde si el relleno es

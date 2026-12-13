@@ -866,6 +866,15 @@ namespace ArcmapMcp.AddIn.Handlers
             return false;
         }
 
+        private static bool FuenteInstalada(string nombre)
+        {
+            using (var fuentes = new System.Drawing.Text.InstalledFontCollection())
+                foreach (var familia in fuentes.Families)
+                    if (string.Equals(familia.Name, nombre, StringComparison.OrdinalIgnoreCase))
+                        return true;
+            return false;
+        }
+
         private static ILegend Leyenda(ElementoLayout e)
         {
             IMapSurroundFrame msf = e.Elemento as IMapSurroundFrame;
@@ -1114,6 +1123,10 @@ namespace ArcmapMcp.AddIn.Handlers
             string fuente = Parametros.Dado(parameters["fuente"]) ? ((string)parameters["fuente"]).Trim() : null;
             if (fuente != null && fuente.Length == 0)
                 throw new ArgumentException("'fuente' vacía.");
+            // Antes de tocar nada: la comprobación de después (Formatear) llegaba con la mitad de
+            // las entradas ya cambiadas (H-14, revisión 2026-12-09).
+            if (fuente != null && !FuenteInstalada(fuente))
+                throw new ArgumentException("La fuente '" + fuente + "' no está instalada en este equipo.");
             bool? negritaNombres = Parametros.Dado(parameters["negrita_nombres"])
                 ? Parametros.LeerBool(parameters["negrita_nombres"], "negrita_nombres", false) : (bool?)null;
             bool? negritaEtiquetas = Parametros.Dado(parameters["negrita_etiquetas"])
@@ -1204,6 +1217,16 @@ namespace ArcmapMcp.AddIn.Handlers
                 return Protocol.Result(antes);
             }
 
+            // Foto de la leyenda y de su marco: si algo falla a mitad (medir el tamaño natural con el
+            // formato ya puesto), se devuelve a como estaba en vez de dejarla cambiada con la
+            // respuesta de error (H-14).
+            IMapSurroundFrame marco = el.Elemento as IMapSurroundFrame;
+            IMapSurround copiaLeyenda = null;
+            try { copiaLeyenda = (IMapSurround)((ESRI.ArcGIS.esriSystem.IClone)marco.MapSurround).Clone(); }
+            catch { /* sin copia no hay restauración, como antes */ }
+            IGeometry geometriaAntes = el.Elemento.Geometry;
+            try
+            {
             // Las leyendas de 10.1+ pueden tener «marco fijo» con «ajuste automático»: ArcMap
             // ENCOGE la letra al dibujar para que quepa. Con eso activo, el tamaño escrito no
             // es el dibujado (una leyenda «a 8 pt» sale a 6 en el JPG), así que fijar el tamaño
@@ -1293,6 +1316,26 @@ namespace ArcmapMcp.AddIn.Handlers
             doc.Refrescar();
 
             JObject ahora = EstadoLeyenda(doc, el, lg);
+            return RespuestaSetLegend(nombre, antes, ahora, encaje, elegida, columnas.HasValue);
+            }
+            catch
+            {
+                try
+                {
+                    if (copiaLeyenda != null)
+                        marco.MapSurround = copiaLeyenda;
+                    el.Elemento.Geometry = geometriaAntes;
+                    try { gc.UpdateElement(el.Raiz); } catch { }
+                    doc.RefrescarGraficosLayout();
+                }
+                catch { /* el error que vale es el original */ }
+                throw;
+            }
+        }
+
+        private static JObject RespuestaSetLegend(string nombre, JObject antes, JObject ahora, JObject encaje, string elegida,
+            bool conColumnas)
+        {
             var r = new JObject
             {
                 ["leyenda"] = nombre,
@@ -1307,7 +1350,7 @@ namespace ArcmapMcp.AddIn.Handlers
                 encaje["cabe"] = (bool)encaje["cabe_ancho"] && (bool)encaje["cabe_alto"];
                 r["encaje"] = encaje;
             }
-            if (columnas.HasValue)
+            if (conColumnas)
                 r["aviso_columnas"] = "AdjustColumns reparte las entradas y reescribe el «colocar en columna nueva» de cada una.";
             return Protocol.Result(r);
         }

@@ -409,8 +409,11 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
   borrarlos quita el problema. Si llega a pasar (un script que abre otro `.mxd`), al cerrar
   ArcMap la ventana se va pero el proceso sigue vivo: no hay nada que guardar, termínalo por PID.
 - **Semántica de snapshot.** Las herramientas out-of-process trabajan sobre una
-  **copia temporal del .mxd** con el estado actual de la sesión: leen el documento
-  real (capas, definition queries, atlas), pero **sus cambios al documento no
+  **copia temporal del .mxd tal como está guardado en disco**: lo que hayas cambiado
+  en la sesión sin guardar **no está en la copia** (guarda antes con `save_mxd`; las de
+  Data Driven Pages lo recuerdan con `aviso_documento`, y `execute_arcpy` admite
+  `serializar_sesion=true`). Solo se copia desde la sesión un documento que nunca se ha guardado o que
+  está en una carpeta sin permiso de escritura. Leen el documento real (capas, definition queries, atlas), pero **sus cambios al documento no
   repercuten en la sesión viva** (las salidas a disco sí son reales, y los resultados
   de análisis se añaden al mapa al terminar). Para mutar la sesión viva usa las
   herramientas nativas (`set_*`, `add_layer`, …). Coste fijo por llamada: unos
@@ -424,18 +427,19 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
 - **Atlas grandes:** `export_ddp` sobre un atlas de cientos de páginas puede agotar la
   espera aun con el timeout amplio; exporta por lista de `valores` o por `rango`
   (varias llamadas), que además da feedback por lotes. (No hay parámetro `paginas`:
-  la firma es `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi)`.)
-- **Timeouts.** No hay uno: hay cinco en el servidor, y cada uno cubre el grupo de
-  tools que el add-in atiende de la misma manera.
+  la firma es `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi, sobrescribir)`.)
+- **Timeouts.** No hay uno: hay uno por grupo de tools que el add-in atiende de la
+  misma manera. Cada variable es el **tope del add-in**, que la lee igual que el
+  servidor (defínela en los dos sitios, como el puerto), y el servidor espera ese tope
+  más un margen.
 
-  | Variable (servidor) | Default | Qué cubre |
+  | Variable | Tope del add-in | Qué cubre |
   |---|---|---|
   | `ARCMAP_BRIDGE_TIMEOUT` | 60 s | Tools rápidas: consultas, capas, simbología, navegación |
-  | `ARCMAP_GP_TIMEOUT` | 1860 s | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry`, `export_pdf`, `export_jpg`, `export_view_png` |
-  | `ARCMAP_FONDO_TIMEOUT` | 2760 s | Lo que va a un handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
-  | `ARCMAP_SAVE_TIMEOUT` | 630 s | `save_mxd`, `save_mxd_as` y `open_mxd` |
-  | `ARCMAP_EXEC_TIMEOUT_CLIENTE` | 930 s | **Solo `execute_arcpy`** |
-  | `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | 1560 s | `execute_arcpy` con `serializar_sesion=True`: el add-in gasta hasta 600 s copiando la sesión **antes** de sus 900 s |
+  | `ARCMAP_GP_TIMEOUT` | 1800 s | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry`, `export_pdf`, `export_jpg`, `export_view_png` |
+  | `ARCMAP_FONDO_TIMEOUT` | 2700 s | Lo que va a un handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
+  | `ARCMAP_SAVE_TIMEOUT` | 600 s | `save_mxd`, `save_mxd_as` y `open_mxd` |
+  | `ARCMAP_EXEC_TIMEOUT` | 900 s | **Solo `execute_arcpy`** (con `serializar_sesion=True`, más los 600 s de copiar la sesión) |
   | `ARCMAP_ESPERA_DIBUJO` | 120 s | Los tres export cuando llegan con el mapa **aún dibujando** (E_PENDING, típico justo después de cambiar la vista o las etiquetas): el servidor espera fuera de ArcMap y reintenta cada 3 s |
 
   `execute_arcpy` **no** va por `ARCMAP_GP_TIMEOUT`: subir esa variable no alarga nada
@@ -449,10 +453,9 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
   runner huérfano (y un runner huérfano impide cerrar ArcMap). Aparte, tu cliente IA
   puede tener su propio timeout de herramienta MCP, normalmente más corto que todo esto.
 
-  **Dónde se definen, que no es intercambiable.** Las del servidor, en el bloque `env`
-  de la config MCP de tu cliente. Las del add-in (`ARCMAP_EXEC_TIMEOUT`,
-  `ARCMAP_SUBPROCESS_TIMEOUT`, `ARCMAP_PYTHON27`), como **variables de usuario de
-  Windows y antes de abrir ArcMap**: el add-in corre dentro del proceso de ArcMap, que
+  **Dónde se definen, que no es intercambiable.** Para el servidor, en el bloque `env`
+  de la config MCP de tu cliente. Para el add-in (los timeouts y `ARCMAP_PYTHON27`),
+  como **variables de usuario de Windows y antes de abrir ArcMap**: el add-in corre dentro del proceso de ArcMap, que
   no ve nada del `env` del cliente MCP — ponerlas ahí no hace absolutamente nada.
 - **Extensiones.** `raster_index`, `hydrology`, `least_cost_path` requieren **Spatial
   Analyst**; `contours`, `topographic_profile` requieren **3D Analyst** (actívalas en

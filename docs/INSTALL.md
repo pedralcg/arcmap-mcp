@@ -205,7 +205,9 @@ el `.esriaddin` es un ZIP — extráelo a
 > **Rutas:** usa barras normales `/` (como hacen los demás MCP de GIS: qgis,
 > arcgis-pro). Funcionan en Windows y evitan el doble-escape `\\`.
 > El bloque `env` es **opcional**: solo si cambias host/puerto/timeouts (p. ej.
-> `"env": {"ARCMAP_GP_TIMEOUT": "3600"}`).
+> `"env": {"ARCMAP_GP_TIMEOUT": "3600"}`). Los timeouts los lee **también el add-in**:
+> ponlos además en las variables de usuario de Windows antes de abrir ArcMap (ver
+> *Variables de entorno*).
 
 Mismo `command`/`args` para todos los clientes; cambia solo el **fichero** y, en
 algún caso, la **clave** y el **estilo** del JSON.
@@ -316,7 +318,7 @@ y los exports sí ocupan la interfaz mientras duran. Tres cosas a tener en cuent
 3. **Atlas grandes.** `export_ddp` sobre cientos de páginas puede agotar la espera aun
    con el timeout amplio: exporta por lista de `valores` o por `rango`. (No existe un
    parámetro `paginas`; la firma es
-   `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi)`.)
+   `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi, sobrescribir)`.)
 
 ## Variables de entorno
 
@@ -328,15 +330,21 @@ porque no es intercambiable:
 |---|---|---|---|
 | `ARCMAP_BRIDGE_HOST` | server | `127.0.0.1` | Extremo local del túnel, si no es el loopback |
 | `ARCMAP_BRIDGE_PORT` | **server y add-in** | `27179` | Puerto del puente (1024-65535) |
-| `ARCMAP_BRIDGE_TIMEOUT` | server | `60` | Tools rápidas: consultas, capas, simbología, navegación |
-| `ARCMAP_GP_TIMEOUT` | server | `1860` | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry` y los 3 export |
-| `ARCMAP_FONDO_TIMEOUT` | server | `2760` | Handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
-| `ARCMAP_SAVE_TIMEOUT` | server | `630` | `save_mxd` y `save_mxd_as` |
-| `ARCMAP_EXEC_TIMEOUT_CLIENTE` | server | `930` | **Solo `execute_arcpy`** |
-| `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | server | `1560` | `execute_arcpy` con `serializar_sesion=True` (600 s de copia + 900 s de ejecución + margen) |
-| `ARCMAP_EXEC_TIMEOUT` | add-in | `900` | Tope del subproceso de `execute_arcpy` |
-| `ARCMAP_SUBPROCESS_TIMEOUT` | add-in | `1800` | Tope del resto de trabajos del runner (DDP, ambientales) |
+| `ARCMAP_BRIDGE_TIMEOUT` | **server y add-in** | `60` | Tools rápidas: consultas, capas, simbología, navegación |
+| `ARCMAP_GP_TIMEOUT` | **server y add-in** | `1800` | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry` y los 3 export |
+| `ARCMAP_FONDO_TIMEOUT` | **server y add-in** | `2700` | Handler de fondo: las 3 de Data Driven Pages y las 5 ambientales (nunca menos de 600 + `ARCMAP_SUBPROCESS_TIMEOUT` + 300) |
+| `ARCMAP_SAVE_TIMEOUT` | **server y add-in** | `600` | `save_mxd`, `save_mxd_as` y `open_mxd` |
+| `ARCMAP_EXEC_TIMEOUT` | **server y add-in** | `900` | Tope del subproceso de `execute_arcpy` |
+| `ARCMAP_SUBPROCESS_TIMEOUT` | **server y add-in** | `1800` | Tope del resto de trabajos del runner (DDP, ambientales) |
+| `ARCMAP_EXEC_TIMEOUT_CLIENTE` | server | `ARCMAP_EXEC_TIMEOUT` + 30 | Solo si quieres fijar a mano la espera del server en `execute_arcpy` |
+| `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | server | 600 + `ARCMAP_EXEC_TIMEOUT` + 60 | Lo mismo con `serializar_sesion=True` |
 | `ARCMAP_PYTHON27` | add-in | `C:\Python27\ArcGIS10.5\python.exe` | Ruta del Python 2.7 del runner arcpy |
+
+Desde la 2.20.0 los timeouts son **el tope del add-in**, y el server espera cada uno un
+margen más (5 s el corto, 60 s el de geoproceso y el de fondo, 30 s el de guardar): así
+vence siempre primero el add-in, que responde un error que dice qué pasó, y no un corte
+mudo de socket. Por eso las marcadas **server y add-in** hay que ponerlas en los dos
+sitios, como el puerto.
 
 Las del **server** van en el bloque `env` de la config MCP del cliente (o en el entorno
 desde el que ese cliente arranca). Las del **add-in** van en las **variables de usuario
