@@ -60,6 +60,8 @@ class TestRunnerBajoPython27(unittest.TestCase):
     def test_todos_los_casos_pasan(self):
         for caso in self.informe["casos"]:
             with self.subTest(caso=caso["nombre"]):
+                if caso.get("saltado"):
+                    self.skipTest(caso["saltado"])
                 self.assertTrue(caso["ok"], caso["error"])
 
     def test_el_guion_ejercita_todos_los_frentes(self):

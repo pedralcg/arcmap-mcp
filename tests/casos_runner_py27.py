@@ -41,6 +41,16 @@ def caso(funcion):
     return funcion
 
 
+def caso_windows(funcion):
+    """Un caso que solo tiene sentido en Windows (WindowsError, MoveFileExW, rutas C:\\).
+    En otro sistema (el CI de Linux) no se ejecuta: se anota como SALTADO, no como bueno,
+    y test_runner_py27 lo da por saltado (skip), para que se vea que no se probo."""
+    if os.name == "nt":
+        return caso(funcion)
+    RESULTADOS.append({"nombre": funcion.__name__, "ok": True, "saltado": "solo Windows", "error": None})
+    return funcion
+
+
 # --------------------------------------------------------------------------- #
 # arcpy de mentira.
 # --------------------------------------------------------------------------- #
@@ -402,7 +412,12 @@ class _MxdFalso(object):
 # Ruta absoluta que no existe: export_ddp rechaza las relativas y no sobrescribe.
 # Con la codificacion de nombres del sistema, no "mbcs": esa solo existe en Windows y el CI
 # corre los casos en Linux.
-_ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode(sys.getfilesystemencoding() or "utf-8")
+# Fuera de Windows, una ruta con forma de Windows que no existe: export_ddp exige «C:\\...»
+# o UNC, y estos casos no tocan el disco (el atlas es de mentira).
+if os.name == "nt":
+    _ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode(sys.getfilesystemencoding() or "utf-8")
+else:
+    _ATLAS = u"C:\\atlas_no_existe\\atlas.pdf"
 
 
 def _con_atlas(paginas):
@@ -438,7 +453,7 @@ def export_ddp_rechaza_salida_relativa():
         _ddp_rechaza({"salida": mala}, u"ruta absoluta")
 
 
-@caso
+@caso_windows
 def export_ddp_no_sobrescribe_sin_permiso():
     existente = os.path.join(_TMP, "atlas_existente.pdf").decode("mbcs")
     with open(existente, "wb") as f:
@@ -752,7 +767,7 @@ def unicode_error_trae_pista():
     assert u"voy" in datos["stdout"], datos
 
 
-@caso
+@caso_windows
 def windows_error_con_tilde_no_pierde_la_salida():
     """N-01 (revisión 2026-12-09). En Windows en español los mensajes de los errores
     21, 32, 64, 87, 145, 1231 y 1232 llevan tilde, en cp1252. `unicode(ex)` sobre un
@@ -801,7 +816,7 @@ def literal_sin_u_con_tilde_avisa_tambien_al_fallar():
     assert u"L\xednea(s) 1:" in datos["aviso_literales"], datos
 
 
-@caso
+@caso_windows
 def windows_error_real_de_fichero_abierto():
     """El caso diario: borrar un fichero que otro proceso tiene abierto (WinError 32)."""
     _reiniciar_estado()
@@ -1073,7 +1088,7 @@ def _exportar(toc, si_rotas, retener=False):
         return respuestas[0], f.read()
 
 
-@caso
+@caso_windows
 def exportador_avisa_de_rotas_y_exporta_por_defecto():
     datos, contenido = _exportar(_TOC_CON_ROTAS, "exportar")
     assert datos["ok"] is True, datos
@@ -1082,7 +1097,7 @@ def exportador_avisa_de_rotas_y_exporta_por_defecto():
     assert contenido == b"nuevo", contenido
 
 
-@caso
+@caso_windows
 def exportador_temporal_retenido_conserva_los_dos_planos():
     """N-05 (revisión 2026-12-09). Antes: os.remove(destino) + os.rename(temporal) se llevaba
     por delante el plano viejo y dejaba el nuevo con nombre aleatorio sin decirlo."""
@@ -1112,7 +1127,7 @@ def exportador_con_fallar_no_toca_el_plano_anterior():
     assert contenido == b"viejo", contenido
 
 
-@caso
+@caso_windows
 def exportador_con_fallar_exporta_si_la_rota_no_se_ve():
     """La rota solo en un grupo apagado NO debe impedir el export."""
     toc = [(("PLANO", 1, 1), [_CapaTOC(u"G", visible=False, grupo=True),
