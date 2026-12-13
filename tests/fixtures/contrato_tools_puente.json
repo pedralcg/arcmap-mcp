@@ -1,0 +1,1028 @@
+{
+ "add_bookmark": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "add_bookmark",
+    "params": {
+     "nombre": "X"
+    }
+   }
+  ]
+ },
+ "add_group": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "add_group",
+    "params": {
+     "grupo": null,
+     "nombre": "X",
+     "posicion": "TOP",
+     "visible": true
+    }
+   }
+  ]
+ },
+ "add_layer": {
+  "args": {
+   "fuente": "C:\\t\\a.shp"
+  },
+  "envios": [
+   {
+    "comando": "add_layer",
+    "params": {
+     "fuente": "C:\\t\\a.shp",
+     "grupo": null,
+     "posicion": "TOP"
+    }
+   }
+  ]
+ },
+ "apply_style_symbol": {
+  "args": {
+   "capa": "X",
+   "estilo": "X"
+  },
+  "envios": [
+   {
+    "comando": "apply_style_symbol",
+    "params": {
+     "capa": "X",
+     "estilo": "X"
+    }
+   }
+  ]
+ },
+ "apply_symbology_from_layer": {
+  "args": {
+   "capa": "X",
+   "lyr_file": "C:\\t\\a.lyr"
+  },
+  "envios": [
+   {
+    "comando": "apply_symbology_from_layer",
+    "params": {
+     "capa": "X",
+     "lyr_file": "C:\\t\\a.lyr"
+    }
+   }
+  ]
+ },
+ "calculate_geometry": {
+  "args": {
+   "entrada": "C:\\t\\e.shp",
+   "propiedades": {
+    "AREA": "SUP"
+   }
+  },
+  "envios": [
+   {
+    "comando": "calculate_geometry",
+    "params": {
+     "crs": "",
+     "entrada": "C:\\t\\e.shp",
+     "propiedades": {
+      "AREA": "SUP"
+     },
+     "unidad_area": "",
+     "unidad_longitud": ""
+    }
+   }
+  ]
+ },
+ "clear_selection": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "clear_selection",
+    "params": {
+     "capa": null
+    }
+   }
+  ]
+ },
+ "contours": {
+  "args": {
+   "intervalo": 10,
+   "mdt": "C:\\t\\m.tif",
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "contours",
+    "params": {
+     "anadir_al_mapa": true,
+     "base": 0,
+     "dxf": null,
+     "intervalo": 10.0,
+     "mdt": "C:\\t\\m.tif",
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "copy_layout_elements": {
+  "args": {
+   "origen": "C:\\t\\b.mxd"
+  },
+  "envios": [
+   {
+    "comando": "copy_layout_elements",
+    "params": {
+     "origen": "C:\\t\\b.mxd"
+    }
+   }
+  ]
+ },
+ "count_features": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "count_features",
+    "params": {
+     "capa": "X",
+     "where": null
+    }
+   }
+  ]
+ },
+ "describe_data": {
+  "args": {
+   "ruta": "C:\\t\\a.mxd"
+  },
+  "envios": [
+   {
+    "comando": "describe_data",
+    "params": {
+     "ruta": "C:\\t\\a.mxd"
+    }
+   }
+  ]
+ },
+ "describe_layout": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "describe_layout",
+    "params": {
+     "patron": null,
+     "tipo": null
+    }
+   }
+  ]
+ },
+ "duplicate_layer": {
+  "args": {
+   "capa": "X",
+   "nombre_nuevo": "X"
+  },
+  "envios": [
+   {
+    "comando": "duplicate_layer",
+    "params": {
+     "capa": "X",
+     "nombre_nuevo": "X"
+    }
+   }
+  ]
+ },
+ "edit_symbol": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "edit_symbol",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "execute_arcpy": {
+  "args": {
+   "code": "result = 1"
+  },
+  "envios": [
+   {
+    "comando": "execute_code",
+    "params": {
+     "code": "result = 1"
+    }
+   }
+  ]
+ },
+ "export_ddp": {
+  "args": {
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "export_ddp",
+    "params": {
+     "dpi": 300,
+     "modo": "ALL",
+     "rango": null,
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": false,
+     "un_pdf_por_pagina": false,
+     "valores": null
+    }
+   }
+  ]
+ },
+ "export_jpg": {
+  "args": {
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "export_jpg",
+    "params": {
+     "dpi": 230,
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": true
+    }
+   }
+  ]
+ },
+ "export_pdf": {
+  "args": {
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "export_pdf",
+    "params": {
+     "dpi": 300,
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": true
+    }
+   }
+  ]
+ },
+ "export_view_png": {
+  "args": {
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "export_view_png",
+    "params": {
+     "alto": null,
+     "ancho": null,
+     "dpi": 150,
+     "modo": "vista",
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": true
+    }
+   }
+  ]
+ },
+ "extract_picture": {
+  "args": {
+   "ruta": "C:\\t\\a.mxd"
+  },
+  "envios": [
+   {
+    "comando": "extract_picture",
+    "params": {
+     "ruta": "C:\\t\\a.mxd",
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "get_arcmap_info": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "get_arcmap_info",
+    "params": {}
+   }
+  ]
+ },
+ "get_bookmarks": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "get_bookmarks",
+    "params": {}
+   }
+  ]
+ },
+ "get_canvas_screenshot": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "get_canvas_screenshot",
+    "params": {
+     "dpi": 96,
+     "modo": "vista"
+    }
+   }
+  ]
+ },
+ "get_layer_features": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "get_layer_features",
+    "params": {
+     "campos": null,
+     "capa": "X",
+     "limite": 50,
+     "where": null
+    }
+   }
+  ]
+ },
+ "get_layer_info": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "get_layer_info",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "get_unique_values": {
+  "args": {
+   "campo": "X",
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "get_unique_values",
+    "params": {
+     "campo": "X",
+     "capa": "X",
+     "max_valores": 1000,
+     "where": null
+    }
+   }
+  ]
+ },
+ "get_workspace": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "get_workspace",
+    "params": {}
+   }
+  ]
+ },
+ "goto_bookmark": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "goto_bookmark",
+    "params": {
+     "nombre": "X"
+    }
+   }
+  ]
+ },
+ "goto_ddp_page": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "goto_ddp_page",
+    "params": {
+     "pagina": null,
+     "valor": null
+    }
+   }
+  ]
+ },
+ "hydrology": {
+  "args": {
+   "operacion": "fill",
+   "parametros": {
+    "mdt": "C:\\t\\m.tif",
+    "salida": "C:\\t\\f.tif"
+   }
+  },
+  "envios": [
+   {
+    "comando": "hydrology",
+    "params": {
+     "anadir_al_mapa": true,
+     "operacion": "fill",
+     "parametros": {
+      "mdt": "C:\\t\\m.tif",
+      "salida": "C:\\t\\f.tif"
+     },
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "least_cost_path": {
+  "args": {
+   "coste": "C:\\t\\c.tif",
+   "destino": "C:\\t\\d.shp",
+   "origen": "C:\\t\\b.mxd",
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "least_cost_path",
+    "params": {
+     "anadir_al_mapa": true,
+     "coste": "C:\\t\\c.tif",
+     "destino": "C:\\t\\d.shp",
+     "origen": "C:\\t\\b.mxd",
+     "salida": "C:\\t\\o.pdf",
+     "salida_dir": null,
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "list_broken_data_sources": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_broken_data_sources",
+    "params": {}
+   }
+  ]
+ },
+ "list_data_frames": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_data_frames",
+    "params": {}
+   }
+  ]
+ },
+ "list_ddp": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_ddp",
+    "params": {
+     "max_valores": 500
+    }
+   }
+  ]
+ },
+ "list_feature_classes": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_feature_classes",
+    "params": {
+     "workspace": null
+    }
+   }
+  ]
+ },
+ "list_fields": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "list_fields",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "list_layers": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_layers",
+    "params": {}
+   }
+  ]
+ },
+ "list_layout_elements": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_layout_elements",
+    "params": {
+     "patron": null,
+     "tipo": null
+    }
+   }
+  ]
+ },
+ "list_rasters": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_rasters",
+    "params": {
+     "workspace": null
+    }
+   }
+  ]
+ },
+ "list_style_symbols": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_style_symbols",
+    "params": {
+     "limite": 200
+    }
+   }
+  ]
+ },
+ "list_tables": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "list_tables",
+    "params": {
+     "workspace": null
+    }
+   }
+  ]
+ },
+ "move_layer": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "move_layer",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "open_mxd": {
+  "args": {
+   "cambios_sin_guardar": "descartar",
+   "ruta": "C:\\t\\a.mxd"
+  },
+  "envios": [
+   {
+    "comando": "open_mxd",
+    "params": {
+     "cambios_sin_guardar": "descartar",
+     "ruta": "C:\\t\\a.mxd"
+    }
+   }
+  ]
+ },
+ "ping": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "ping",
+    "params": {}
+   }
+  ]
+ },
+ "raster_index": {
+  "args": {
+   "bandas": {
+    "nir": 2,
+    "rojo": 1
+   },
+   "indice": "NDVI",
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "raster_index",
+    "params": {
+     "L": 0.5,
+     "anadir_al_mapa": true,
+     "banda_a": null,
+     "banda_b": null,
+     "bandas": {
+      "nir": 2,
+      "rojo": 1
+     },
+     "indice": "NDVI",
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "refresh": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "refresh",
+    "params": {}
+   }
+  ]
+ },
+ "remove_bookmark": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "remove_bookmark",
+    "params": {
+     "nombre": "X"
+    }
+   }
+  ]
+ },
+ "remove_layer": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "remove_layer",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "rename_layer": {
+  "args": {
+   "capa": "X",
+   "nombre_nuevo": "X"
+  },
+  "envios": [
+   {
+    "comando": "rename_layer",
+    "params": {
+     "capa": "X",
+     "nombre_nuevo": "X"
+    }
+   }
+  ]
+ },
+ "repair_data_source": {
+  "args": {
+   "capa": "X",
+   "ruta_antigua": "C:\\v",
+   "ruta_nueva": "C:\\n"
+  },
+  "envios": [
+   {
+    "comando": "repair_data_source",
+    "params": {
+     "capa": "X",
+     "ruta_antigua": "C:\\v",
+     "ruta_nueva": "C:\\n",
+     "validar": true
+    }
+   }
+  ]
+ },
+ "replace_data_source": {
+  "args": {
+   "capa": "X",
+   "fuente": "C:\\t\\a.shp"
+  },
+  "envios": [
+   {
+    "comando": "replace_data_source",
+    "params": {
+     "capa": "X",
+     "fuente": "C:\\t\\a.shp"
+    }
+   }
+  ]
+ },
+ "replace_text": {
+  "args": {
+   "cambios": {
+    "a": "b"
+   }
+  },
+  "envios": [
+   {
+    "comando": "replace_text",
+    "params": {
+     "cambios": {
+      "a": "b"
+     },
+     "conservar_mayusculas": true,
+     "palabra_completa": true,
+     "simular": false
+    }
+   }
+  ]
+ },
+ "run_geoprocessing": {
+  "args": {
+   "tool": "analysis.Buffer"
+  },
+  "envios": [
+   {
+    "comando": "run_geoprocessing",
+    "params": {
+     "params": [],
+     "resolver_capas": true,
+     "tool": "analysis.Buffer"
+    }
+   }
+  ]
+ },
+ "save_layer_as_lyr": {
+  "args": {
+   "capa": "X",
+   "ruta": "C:\\t\\a.mxd"
+  },
+  "envios": [
+   {
+    "comando": "save_layer_as_lyr",
+    "params": {
+     "capa": "X",
+     "ruta": "C:\\t\\a.mxd",
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "save_mxd": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "save_mxd",
+    "params": {}
+   }
+  ]
+ },
+ "save_mxd_as": {
+  "args": {
+   "salida": "C:\\t\\o.pdf"
+  },
+  "envios": [
+   {
+    "comando": "save_mxd_as",
+    "params": {
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": false
+    }
+   }
+  ]
+ },
+ "select_by_attribute": {
+  "args": {
+   "capa": "X",
+   "where": "X"
+  },
+  "envios": [
+   {
+    "comando": "select_by_attribute",
+    "params": {
+     "capa": "X",
+     "where": "X"
+    }
+   }
+  ]
+ },
+ "set_active_df": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_active_df",
+    "params": {
+     "nombre": "X"
+    }
+   }
+  ]
+ },
+ "set_definition_query": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_definition_query",
+    "params": {
+     "capa": "X",
+     "query": null
+    }
+   }
+  ]
+ },
+ "set_extent": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "set_extent",
+    "params": {
+     "capa": null,
+     "coords": null
+    }
+   }
+  ]
+ },
+ "set_frame_clip": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "set_frame_clip",
+    "params": {}
+   }
+  ]
+ },
+ "set_graduated_symbology": {
+  "args": {
+   "campo": "X",
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_graduated_symbology",
+    "params": {
+     "campo": "X",
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "set_labels": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_labels",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "set_layer_visibility": {
+  "args": {
+   "capa": "X",
+   "visible": true
+  },
+  "envios": [
+   {
+    "comando": "set_layer_visibility",
+    "params": {
+     "capa": "X",
+     "visible": true
+    }
+   }
+  ]
+ },
+ "set_legend": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "set_legend",
+    "params": {}
+   }
+  ]
+ },
+ "set_legend_item": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_legend_item",
+    "params": {
+     "capa": "X",
+     "leyenda": null
+    }
+   }
+  ]
+ },
+ "set_raster_symbology": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_raster_symbology",
+    "params": {
+     "capa": "X",
+     "modo": "clasificado"
+    }
+   }
+  ]
+ },
+ "set_scale": {
+  "args": {
+   "escala": 5000
+  },
+  "envios": [
+   {
+    "comando": "set_scale",
+    "params": {
+     "escala": 5000.0
+    }
+   }
+  ]
+ },
+ "set_single_symbology": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_single_symbology",
+    "params": {
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "set_text_element": {
+  "args": {},
+  "envios": [
+   {
+    "comando": "set_text_element",
+    "params": {
+     "buscar": null,
+     "nombre": null
+    }
+   }
+  ]
+ },
+ "set_unique_values_symbology": {
+  "args": {
+   "capa": "X"
+  },
+  "envios": [
+   {
+    "comando": "set_unique_values_symbology",
+    "params": {
+     "campo": null,
+     "capa": "X"
+    }
+   }
+  ]
+ },
+ "set_workspace": {
+  "args": {
+   "workspace": "C:\\t"
+  },
+  "envios": [
+   {
+    "comando": "set_workspace",
+    "params": {
+     "workspace": "C:\\t"
+    }
+   }
+  ]
+ },
+ "topographic_profile": {
+  "args": {
+   "lineas": "C:\\t\\l.shp",
+   "salida": "C:\\t\\o.pdf",
+   "superficie": "C:\\t\\m.tif"
+  },
+  "envios": [
+   {
+    "comando": "topographic_profile",
+    "params": {
+     "anadir_al_mapa": true,
+     "lineas": "C:\\t\\l.shp",
+     "salida": "C:\\t\\o.pdf",
+     "sobrescribir": false,
+     "superficie": "C:\\t\\m.tif"
+    }
+   }
+  ]
+ },
+ "zoom_to_layer": {
+  "args": {
+   "nombre": "X"
+  },
+  "envios": [
+   {
+    "comando": "zoom_to_layer",
+    "params": {
+     "nombre": "X"
+    }
+   }
+  ]
+ }
+}

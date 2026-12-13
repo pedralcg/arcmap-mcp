@@ -74,7 +74,14 @@ namespace ArcmapMcp.AddIn
 
         private const int ReadTimeoutMs = 5000;
         private const int MaxRequestBytes = 1024 * 1024; // los requests son pequeños; 1MB = algo va mal
-        private static readonly TimeSpan HandlerTimeout = TimeSpan.FromSeconds(60);
+        // Los topes del add-in salen de las MISMAS variables que lee el servidor MCP, y el
+        // servidor espera cada uno más un margen: así vence primero el add-in, que responde un
+        // error que dice qué pasó, en vez de un corte mudo de socket. Antes eran constantes y
+        // subir ARCMAP_GP_TIMEOUT, como mandaba la documentación, solo alargaba la espera del
+        // servidor (N-03, revisión 2026-12-09). Como el puerto: la misma variable en los dos
+        // extremos (el add-in la lee al arrancar ArcMap).
+        private static readonly TimeSpan HandlerTimeout =
+            Handlers.PythonHandlers.LeerTimeout("ARCMAP_BRIDGE_TIMEOUT", 60);
 
         private TcpListener _listener;
         private Thread _acceptThread;
@@ -268,8 +275,11 @@ namespace ArcmapMcp.AddIn
                             // justo cuando hay algo atascado cuando hace falta saber QUÉ.
                             // Se responde sin tocar el STA (que puede ser lo atascado),
                             // así que esta rama contesta siempre y al instante.
-                            double seg = SegundosOcupado();
-                            string cual = _comandoEnCurso ?? "desconocido";
+                            // Entre poner a cero los ticks y soltar el gate hay un instante en el
+                            // que se leía «-1 s atendiendo 'desconocido'» (N-12, revisión
+                            // 2026-12-09): es un comando que está terminando.
+                            double seg = Math.Max(0, SegundosOcupado());
+                            string cual = _comandoEnCurso ?? "un comando que está terminando";
                             if (esPing)
                             {
                                 var estado = new JObject
@@ -584,7 +594,8 @@ namespace ArcmapMcp.AddIn
                 // El servidor lo espera con el timeout largo de los export (_exportar); aquí el STA
                 // lo cortaba a 60 s (revisión del 2026-10-25).
                 "get_canvas_screenshot" };
-        private static readonly TimeSpan LongHandlerTimeout = TimeSpan.FromSeconds(1800);
+        private static readonly TimeSpan LongHandlerTimeout =
+            Handlers.PythonHandlers.LeerTimeout("ARCMAP_GP_TIMEOUT", 1800);
 
         // save_mxd y save_mxd_as acaban en SaveDocument/SaveAsDocument, la MISMA operación
         // que PythonHandlers cronometra con 600 s (SnapshotTimeout) porque un mxd con
@@ -593,14 +604,20 @@ namespace ArcmapMcp.AddIn
         // escribiéndolo: el peor error posible, el que dice que falló algo que sí pasó.
         private static readonly System.Collections.Generic.HashSet<string> _comandosGuardado =
             new System.Collections.Generic.HashSet<string> { "save_mxd", "save_mxd_as", "open_mxd" };
-        private static readonly TimeSpan GuardadoTimeout = TimeSpan.FromSeconds(600);
+        private static readonly TimeSpan GuardadoTimeout =
+            Handlers.PythonHandlers.LeerTimeout("ARCMAP_SAVE_TIMEOUT", 600);
 
         // Techo de SEGURIDAD para los handlers de fondo. No compite con sus timeouts
         // internos: el peor caso legítimo es snapshot (600 s) + subprocess (1800 s) =
         // 2400 s, así que esto va deliberadamente por encima. Si salta, no es que la
         // operación fuera larga: es que el handler no volvió, y sin este techo eso
         // deja el puente muerto sin recuperación (incidente del 2026-08-27).
-        private static readonly TimeSpan FondoTimeout = TimeSpan.FromSeconds(2700);
+        // Nunca por debajo de snapshot + subprocess + margen: subir ARCMAP_SUBPROCESS_TIMEOUT por
+        // encima de ~2.100 s, como aconseja el propio error del runner, soltaba el candado con
+        // el runner vivo (N-04).
+        private static readonly TimeSpan FondoTimeout = TimeSpan.FromSeconds(Math.Max(
+            Handlers.PythonHandlers.LeerTimeout("ARCMAP_FONDO_TIMEOUT", 2700).TotalSeconds,
+            (Handlers.PythonHandlers.SnapshotTimeout + Handlers.PythonHandlers.SubprocessTimeout).TotalSeconds + 300));
 
         private static JObject Dispatch(JObject request)
         {

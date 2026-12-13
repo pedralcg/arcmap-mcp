@@ -8,16 +8,21 @@ esto EXIGE ArcMap abierto con el puente arrancado, y por eso no lleva prefijo
 Uso:  python tests/regresion_sesion_viva.py     (sale 1 si algo falla)
 
 Para que sirve: despues de tocar el add-in y reinstalarlo, confirmar que no se ha
-roto nada por el camino. Cubre unas 70 comprobaciones; el ultimo bloque, "revision
-2026-09-20", es ademas la PRIMERA prueba real de unos arreglos que se escribieron
-con ArcMap cerrado.
+roto nada por el camino. Son unas 580 comprobaciones (2.20.0), cada bloque con su
+control.
 
-Solo tools de LECTURA o de efecto acotado y reversible sobre un documento de
-pruebas: nada de exports masivos, nada de guardar el .mxd, nada de tocar datos.
+Habla con el puente por su propio socket: prueba lo que hace el ADD-IN con cada
+comando, no el Python de las tools. Lo que manda cada tool lo prueba
+test_client_protocol.TestContratoConElPuente, sin ArcMap.
+
+Efectos: trabaja sobre el documento de pruebas abierto y sobre salidas en
+C:\\temp\\arcmap-mcp-regresion. Guarda copias del documento (save_mxd_as a
+copia_regresion.mxd), escribe datos de geoproceso y hace un AddJoin; nunca guarda encima del
+fichero que abriste ni toca datos de fuera de esa carpeta.
 
 QUE DOCUMENTO ABRIR: una COPIA recien hecha de un .mxd de pruebas sin las capas de
-los fixtures (p. ej. C:\\temp\\2026-09-25_etiquetas\\maplex_ligero.mxd, que ademas
-usa Maplex). NO `copia_regresion.mxd`: es una SALIDA de este script (save_mxd_as),
+los fixtures: la de ..\\arcmap-mcp-fixtures\\documentos\\maplex_ligero.mxd, que ademas
+usa Maplex (ver tests/fixtures_regresion.py). NO `copia_regresion.mxd`: es una SALIDA de este script (save_mxd_as),
 trae ya real_NUEVO.tif y el script la borra al final. Abrirla da una cascada de
 falsos fallos por capas duplicadas (2026-10-01).
 El objetivo es detectar si algo se rompio al reinstalar el add-in cinco veces.
@@ -37,25 +42,35 @@ HOST = os.environ.get("ARCMAP_BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ARCMAP_BRIDGE_PORT", "27179"))
 
 SEP = chr(92)
-RASTER = "C:" + SEP + "temp" + SEP + "20260715_verif_qml2lyr" + SEP + "real_NUEVO.tif"
-VEC = ("C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP
-       + "Áreas Naturales de Interés Turístico.shp")
+# Los datos de prueba viven fuera del repo (es PUBLICO) y fuera de C:\temp, que se limpia:
+# ver tests/fixtures_regresion.py. Si falta alguno, se para aqui, antes de tocar ArcMap.
+import fixtures_regresion as fx  # noqa: E402
+fx.exigir(fx.VIVA, "regresion_sesion_viva.py")
+RASTER = fx.RASTER
+VEC = fx.VEC
 NOMBRE_VEC = "Áreas Naturales de Interés Turístico"
 
 # Raster CATEGORICO (mascara de visibilidad 0/1/2 con NoData 255) y su .lyr de
 # valores unicos: el caso que el modo clasificado no puede cubrir.
-#
-# Todos los fixtures viven bajo C:\temp a proposito: este repo es PUBLICO y aqui habia
-# una ruta con el nombre de un cliente y el arbol de carpetas de la empresa. Si cambias
-# de datos de prueba, copialos a C:\temp y apunta aqui; no pongas rutas de proyecto.
-VIS_DIR = "C:" + SEP + "temp" + SEP + "20260911_lyr_visibilidad_rcd"
-VIS_TIF = VIS_DIR + SEP + "Vis_plataformas_acumulado_sin_pantalla.tif"
+VIS_DIR = fx.VIS_DIR
+VIS_TIF = fx.VIS_TIF
 VIS = "Vis_plataformas_acumulado_sin_pantalla.tif"
-LYR_VIS = VIS_DIR + SEP + "Vis_plataformas_acumulado_sin_pantalla.lyr"
-LYR_GRUPO = VIS_DIR + SEP + "05_Analisis_de_visibilidad.lyr"
+LYR_VIS = fx.LYR_VIS
+LYR_GRUPO = fx.LYR_GRUPO
 
 ok_n = 0
 fallos = []
+SALTADOS = []  # bloques que el documento no permite probar: se cuentan y se listan (T-05)
+
+# Comprobaciones que da una pasada completa con el documento de pruebas de siempre. Con
+# menos, algo se salto o desaparecio en silencio y la pasada no vale como verde aunque no
+# haya fallos. Otro documento: ARCMAP_REGRESION_MINIMO=0 y leer la lista de saltados.
+MINIMO = int(os.environ.get("ARCMAP_REGRESION_MINIMO", "580"))
+
+
+def saltar(texto):
+    SALTADOS.append(texto.strip())
+    sys.stdout.write(texto)
 
 
 REINTENTOS_DIBUJO = []  # (comando, reintentos) de los export que llegaron con el mapa dibujando
@@ -272,12 +287,32 @@ cortes = res(r).get("cortes") or []
 comprobar("graduada: sin definition query llega al maximo de la capa",
           len(cortes) >= 2 and cortes[-1] > 5000000, str(cortes)[:110])
 
-# El bug de la 2.4.3: un parametro invalido NO debe dejar el renderer cambiado.
+# El bug de la 2.4.3: un parametro invalido NO debe dejar el renderer cambiado. Hasta la
+# 2.20.0 se miraba A OJO (T-04, revision 2026-12-09); ahora se lee el renderer con arcpy
+# sobre una copia de la SESION, con control: un cambio VALIDO a estirado si se ve en la lectura.
+LEER_RASTER = ("lyr = [l for l in MAP.ListLayers(mxd) if l.name == 'real_NUEVO.tif'][0]\n"
+               "RESULT = [lyr.symbologyType, lyr.symbology.numClasses "
+               "if lyr.symbologyType == 'RASTER_CLASSIFIED' else None]")
+
+
+def renderer_raster():
+    # serializar_sesion: sin él se lee el .mxd GUARDADO, donde la capa ni está.
+    return res(enviar("execute_code", {"code": LEER_RASTER, "usar_documento": True,
+                                       "serializar_sesion": True})).get("result")
+
+
 t("set_raster_symbology", {"capa": "real_NUEVO.tif", "num_clases": 3})
+antes = renderer_raster()
 t("set_raster_symbology", {"capa": "real_NUEVO.tif", "modo": "estirado", "transparencia": 150},
   espera_ok=False, nota="(transparencia 150: debe fallar SIN mutar)")
-r = t("get_layer_info", {"capa": "real_NUEVO.tif"})
-sys.stdout.write("      -> comprobar A OJO que real_NUEVO.tif sigue CLASIFICADO en 3, no estirado" + chr(10))
+despues = renderer_raster()
+comprobar("raster: el parametro invalido no muta", antes == ["RASTER_CLASSIFIED", 3] and despues == antes,
+          "%s -> %s" % (antes, despues))
+t("set_raster_symbology", {"capa": "real_NUEVO.tif", "modo": "estirado"}, nota="(control valido)")
+control = renderer_raster()
+comprobar("raster: control, el estirado valido si se lee", control and control[0] != "RASTER_CLASSIFIED",
+          str(control))
+t("set_raster_symbology", {"capa": "real_NUEVO.tif", "num_clases": 3}, nota="(vuelve a clasificado)")
 
 t("get_canvas_screenshot", {"dpi": None}, nota="(dpi null)")
 t("export_pdf", {"salida": "plano.pdf"}, espera_ok=False, nota="(ruta relativa)")
@@ -528,7 +563,7 @@ if control.get("ok"):
     t("count_features", {"capa": "regresion_orden"}, nota="(la capa sigue en el mapa)")
     t("remove_layer", {"capa": "regresion_orden"})
 else:
-    sys.stdout.write("  [---] sin leyenda con AutoAdd en este layout: bloque saltado" + chr(10))
+    saltar("  [---] sin leyenda con AutoAdd en este layout: bloque saltado" + chr(10))
 
 sys.stdout.write("--- etiquetas (2.15.0) ---" + chr(10))
 # El fallo que hay que cazar es SILENCIOSO: con Maplex, sustituir las clases de
@@ -606,7 +641,7 @@ if texto_campo and inicial.get("ok"):
     t("set_labels", {"capa": NOMBRE_VEC, "tamano": 0}, espera_ok=False, nota="(tamano fuera de rango)")
     t("set_labels", {"capa": NOMBRE_VEC, "activar": ini["etiquetas_activas"]}, nota="(revertir)")
 else:
-    sys.stdout.write("  [---] sin campo de texto en %s o set_labels no responde: bloque saltado%s"
+    saltar("  [---] sin campo de texto en %s o set_labels no responde: bloque saltado%s"
                      % (NOMBRE_VEC, chr(10)))
     if not inicial.get("ok"):
         fallos.append(("set_labels", str(inicial.get("error"))[:110]))
@@ -691,7 +726,7 @@ if texto_campo and inicial.get("ok") and inicial["result"].get("maplex"):
     t("set_layer_visibility", {"capa": NOMBRE_VEC, "visible": True})
     t("remove_layer", {"capa": "regresion_maplex"})
 else:
-    sys.stdout.write("  [---] sin Maplex o sin campo de texto: bloque saltado" + chr(10))
+    saltar("  [---] sin Maplex o sin campo de texto: bloque saltado" + chr(10))
 
 sys.stdout.write("--- simbolo unico y edit_symbol (2.15.0) ---" + chr(10))
 # El control de edit_symbol es lo que NO debe cambiar: al tocar el borde, el relleno
@@ -905,7 +940,7 @@ if r.get("ok"):
     comprobar_sim("una subcapa inexistente no deja nada en la TOC", n_despues == n_antes,
                   {"antes": n_antes, "despues": n_despues})
 else:
-    sys.stdout.write("  [---] el WMS del IGN no conecta (%s): bloque saltado%s" % (str(r.get("error"))[:90], chr(10)))
+    saltar("  [---] el WMS del IGN no conecta (%s): bloque saltado%s" % (str(r.get("error"))[:90], chr(10)))
 t("add_layer", {"fuente": VEC, "subcapas": ["x"]}, espera_ok=False, nota="(subcapas en un shp)")
 
 sys.stdout.write("--- rutas relativas largas (2.15.0) ---" + chr(10))
@@ -951,7 +986,7 @@ if doc_mxd and doc_mxd.lower().endswith(".mxd") and PY27:
         falta = 262 - concatenada(carpeta_doc, lejos)
         lejos = lejos + "x" if falta == 1 else lejos + SEP + "x" * min(100, falta - 1)
     if concatenada(carpeta_doc, lejos) != 262 or len(lejos) > 245:
-        sys.stdout.write("  [---] no se pudo fabricar la ruta a 262 (%d, %d car.): bloque saltado%s"
+        saltar("  [---] no se pudo fabricar la ruta a 262 (%d, %d car.): bloque saltado%s"
                          % (concatenada(carpeta_doc, lejos), len(lejos), chr(10)))
     else:
         shp_cerca = copiar_como_r(cerca)
@@ -999,7 +1034,7 @@ if doc_mxd and doc_mxd.lower().endswith(".mxd") and PY27:
         t("remove_layer", {"capa": CAPA_R})
         shutil.rmtree(RAIZ_RUTAS, ignore_errors=True)
 else:
-    sys.stdout.write("  [---] documento sin ruta .mxd o sin Python 2.7 de ArcGIS: bloque saltado" + chr(10))
+    saltar("  [---] documento sin ruta .mxd o sin Python 2.7 de ArcGIS: bloque saltado" + chr(10))
 
 sys.stdout.write("--- run_geoprocessing: errores propios (2.16.0) ---" + chr(10))
 # El sintoma del informe de agosto: una tool INEXISTENTE fallaba antes de arrancar, sin
@@ -1335,7 +1370,7 @@ if activo and otros:
               resultado_de(enviar("list_data_frames")).get("activo") == activo)
     t("list_layers", {"data_frame": "regresion_df_no_existe"}, espera_ok=False, nota="(marco inexistente)")
 else:
-    sys.stdout.write("  [-- ] un solo data frame en este documento: no se prueba 'data_frame'" + chr(10))
+    saltar("  [-- ] un solo data frame en este documento: no se prueba 'data_frame'" + chr(10))
 if activo:
     natc = resultado_de(enviar("set_legend", {})).get("natural")  # en la vista con que abrio el documento
     t("set_active_df", {"nombre": activo}, nota="(pasar a vista de datos)")
@@ -1389,6 +1424,25 @@ if enviar("run_geoprocessing", {"tool": "management.AddJoin",
         distintas = False
     comprobar("where sobre campo unido: se acepta y ArcMap lo dibuja (PNG 'A' != 'Z')",
               (ok_a or {}).get("ok") and distintas)
+    # 2.20.0 (H-07): por_valor sobre el campo unido. Con la 2.19.0 se rechazaba 'tabla.CAMPO' y
+    # con el nombre corto el filtro salia sin cualificar, que ArcMap no rotula.
+    pv = resultado_de(t("set_labels", {"capa": "regresion_union", "where": "",
+                                       "por_valor": {"campo": "Unico",
+                                                     "colores": {"A": "#FF0000", "T": "#0000FF"}}},
+                        nota="(por_valor con el nombre corto del campo unido)")) or {}
+    filtros = [c.get("filtro") for c in (pv.get("por_valor") or [])]
+    comprobar("por_valor unido: filtros con el nombre cualificado",
+              filtros == ["union_regresion.csv.Unico = 'A'", "union_regresion.csv.Unico = 'T'"], str(filtros))
+    png_pv = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "por_valor_union.png"
+    t("export_view_png", {"salida": png_pv, "dpi": 72})
+    try:
+        rotula = huella(png_pv) != huella(png_z)
+    except OSError:
+        rotula = False
+    comprobar("por_valor unido: ArcMap lo rotula (PNG distinto del que no casa)", rotula)
+    t("set_labels", {"capa": "regresion_union", "por_valor": {"campo": "union_regresion.csv.Unico",
+                                                              "colores": {"A": "#00AA00"}}},
+      nota="(por_valor con el nombre cualificado)")
 else:
     comprobar("AddJoin para la prueba de la union", False)
 t("remove_layer", {"capa": "regresion_union"})
@@ -1482,7 +1536,7 @@ if len(textos) >= 2:
                   r.get("cambiados") == len(sueltos)
                   and all(not c.get("grupo") for c in r.get("elementos", [])), str(r)[:110])
     else:
-        sys.stdout.write("  [-- ] el layout no tiene textos en grupo Y sueltos: no se prueba todos + grupo" + chr(10))
+        saltar("  [-- ] el layout no tiene textos en grupo Y sueltos: no se prueba todos + grupo" + chr(10))
     unico = next((e for e in textos
                   if sum(1 for o in textos if e["texto"][:4] in (o.get("texto") or "")) == 1), None)
     if unico:
@@ -1648,7 +1702,7 @@ if e.get("renderer") == "valores_unicos" and e.get("clases") == []:
     comprobar("sin clases: el error remite a set_single_symbology",
               "set_single_symbology" in str((r or {}).get("error")), str(r)[:110])
 else:
-    sys.stdout.write("  [-- ] sin la capa de valores unicos sin clases en este documento: no se prueba" + chr(10))
+    saltar("  [-- ] sin la capa de valores unicos sin clases en este documento: no se prueba" + chr(10))
 # Simbolos de varias capas: la lectura decia «relleno» a secas y luego trama fallaba (2026-10-10).
 # En maplex_ligero.mxd, ZEPA tiene relleno multicapa y LIC - ZEC el borde multicapa.
 clases_h = resultado_de(enviar("edit_symbol", {"capa": "regresion_h"})).get("clases") or [{}]
@@ -1662,9 +1716,9 @@ if zepa.get("clases") and lic.get("clases"):
     comprobar("multicapa: LIC - ZEC trae capas_borde", (lic["clases"][0].get("capas_borde") or 0) >= 1,
               str(lic["clases"][0])[:110])
 else:
-    sys.stdout.write("  [-- ] sin ZEPA / LIC - ZEC en este documento: no se prueba el multicapa" + chr(10))
+    saltar("  [-- ] sin ZEPA / LIC - ZEC en este documento: no se prueba el multicapa" + chr(10))
 # copy_layout_elements: el logo del cajetin de la plantilla.
-PLANTILLA = "C:" + SEP + "temp" + SEP + "2026-09-25_etiquetas" + SEP + "maplex_ligero.mxd"
+PLANTILLA = fx.PLANTILLA
 n0 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
 r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["FEADER"]}, nota="(copiar logo)"))
 n1 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
@@ -1742,7 +1796,7 @@ if unicos:
     comprobar("set_text_element: tras el error, los textos como estaban", textos_despues == textos_antes,
               str([d for a, d in zip(textos_antes, textos_despues) if a != d])[:110])
 else:
-    sys.stdout.write("  [-- ] sin un texto unico en el layout: no se prueba set_text_element" + chr(10))
+    saltar("  [-- ] sin un texto unico en el layout: no se prueba set_text_element" + chr(10))
 PUNTOS_RDS = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "disco" + SEP + "puntos_rds.shp"
 etq0 = resultado_de(enviar("set_labels", {"capa": NOMBRE_VEC}))
 if os.path.exists(PUNTOS_RDS) and etq0.get("clases"):
@@ -1758,7 +1812,7 @@ if os.path.exists(PUNTOS_RDS) and etq0.get("clases"):
               str([c.get("expresion") for c in etq1.get("clases", [])])[:110])
     t("remove_layer", {"capa": "regresion_origen_id"})
 else:
-    sys.stdout.write("  [-- ] sin puntos_rds.shp (lo crea regresion_disco.py) o sin clases: no se prueba copiar_de"
+    saltar("  [-- ] sin puntos_rds.shp (lo crea regresion_disco.py) o sin clases: no se prueba copiar_de"
                      + chr(10))
 
 sys.stdout.write("--- issue #8: extension tras add/remove_layer y lectura de sin_relleno ---" + chr(10))
@@ -1786,7 +1840,8 @@ LEER_ESTILO = (
     "lyr = [l for l in MAP.ListLayers(mxd) if l.name == 'regresion_ext'][0]\n"
     "dest = os.path.join(tempfile.mkdtemp(), 'estilo.lyr')\n"
     "lyr.saveACopy(dest)\n"
-    "COM = r'C:\\Program Files (x86)\\ArcGIS\\Desktop10.5\\com'\n"
+    # La carpeta com de la version instalada, no la de 10.5 (T-06: 10.6-10.8 daban FALLO).
+    "COM = os.path.join(arcpy.GetInstallInfo()['InstallDir'], 'com')\n"
     "m = lambda n: cc.GetModule(os.path.join(COM, n + '.olb'))\n"
     "sysm = m('esriSystem'); carto = m('esriCarto'); disp = m('esriDisplay')\n"
     "cc.CreateObject(sysm.AoInitialize, interface=sysm.IAoInitialize).Initialize(60)\n"
@@ -1933,6 +1988,97 @@ r = resultado_de(t("run_geoprocessing_fuera", {"tool": "arcpy.management.GetCoun
           nota="(prefijo arcpy. fuera)"))
 comprobar("gp fuera: prefijo arcpy. cuenta las 24", r.get("salidas") == ["24"], str(r)[:110])
 
+# --- 2.20.0, sesion 1: valores unicos sobre un campo decimal (H-06) y borde nulo (H-05) ---
+# Control: con la 2.19.0 `resto` deja las 24 entidades en el gris del resto y no hay `dibujo`;
+# la clase pedida como numero JSON se escribia "548784.73" y no casaba con ninguna. El borde
+# con estilo nulo se leia con su color negro y `color_borde` respondia ok sin dibujarse.
+sys.stdout.write("--- 2.20.0: valores unicos con decimales y borde nulo ---" + chr(10))
+t("add_layer", {"fuente": VEC, "nombre": "regresion_decimal"})
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie", "resto": "Resto"},
+                   nota="(Double con decimales y resto)"))
+dib = r.get("dibujo") or {}
+comprobar("uv decimal + resto: ArcMap casa las 24 con su clase",
+          dib.get("con_su_clase") == 24 and dib.get("en_resto") == 0, str(dib))
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie", "resto": "Resto",
+                    "clases": [{"valores": [548784.73], "etiqueta": "num"},
+                               {"valores": ["462160,632", "223469.308"], "etiqueta": "txt"}]},
+                   nota="(clases por numero JSON, texto con coma y con punto)"))
+dib = r.get("dibujo") or {}
+comprobar("uv decimal: clases por numero, coma o punto casan (3 con clase, 21 al resto)",
+          dib.get("con_su_clase") == 3 and dib.get("en_resto") == 21, str(dib))
+r = resultado_de(t("edit_symbol", {"capa": "regresion_decimal", "categoria": "num",
+                                   "anadir_valores": [582033.61]},
+                   nota="(anadir_valores con un decimal)"))
+dib = r.get("dibujo") or {}
+comprobar("edit_symbol anadir_valores decimal: 4 con clase", dib.get("con_su_clase") == 4, str(dib))
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie"}, nota="(camino simple)"))
+vals = r.get("valores") or []
+comprobar("uv decimal simple: ordenado como numero y las 24 dibujadas",
+          len(vals) == 24 and (r.get("dibujo") or {}).get("con_su_clase") == 24
+          and vals[:2] == ["223469,308", "462160,632"] and vals[-1] == "86647873,37", str(vals[:3]))
+# Sesion 2 (H-04, H-08, H-14): una edicion que falla a mitad no deja nada cambiado. Control: con
+# la 2.19.0 el encabezado se quedaba puesto, el data frame recortado y la leyenda con la fuente.
+enc0 = (resultado_de(enviar("edit_symbol", {"capa": "regresion_decimal"})) or {}).get("encabezado")
+t("edit_symbol", {"capa": "regresion_decimal", "encabezado": "Cambiado_2200", "categoria": "NoExiste_2200",
+                  "color_borde": "#00FF00"}, espera_ok=False, nota="(falla en la categoria)")
+enc1 = (resultado_de(enviar("edit_symbol", {"capa": "regresion_decimal"})) or {}).get("encabezado")
+comprobar("edit_symbol que falla no deja el encabezado cambiado", enc1 == enc0, "%r -> %r" % (enc0, enc1))
+clip0 = (resultado_de(enviar("set_frame_clip", {})) or {}).get("recorte")
+t("set_frame_clip", {"capa": "regresion_decimal", "excluir": ["NoExiste_2200"]}, espera_ok=False,
+  nota="(capa de excluir que no hay)")
+clip1 = (resultado_de(enviar("set_frame_clip", {})) or {}).get("recorte")
+comprobar("set_frame_clip que falla no deja el recorte puesto", clip1 == clip0, "%r -> %r" % (clip0, clip1))
+ley0 = json.dumps(resultado_de(enviar("set_legend", {})), sort_keys=True)
+r = t("set_legend", {"fuente": "Fuente_Que_No_Existe_2200", "tamano": 7}, espera_ok=False,
+      nota="(fuente no instalada)")
+ley1 = json.dumps(resultado_de(enviar("set_legend", {})), sort_keys=True)
+comprobar("set_legend con fuente no instalada: error antes de tocar nada",
+          "no est" in str((r or {}).get("error")) and ley0 == ley1, str((r or {}).get("error"))[:110])
+t("remove_layer", {"capa": "regresion_decimal"})
+
+# Encuadre con definition query (H-01) y lecturas con seleccion (H-02, H-03). Control: con la
+# 2.19.0 zoom_to_layer da la misma escala con y sin query, get_layer_info.num_features da las
+# seleccionadas y get_unique_values recorre solo la seleccion sin decirlo.
+sys.stdout.write("--- 2.20.0: encuadre con definition query y lecturas con seleccion ---" + chr(10))
+t("add_layer", {"fuente": VEC, "nombre": "regresion_dq"})
+esc_total = (resultado_de(t("zoom_to_layer", {"nombre": "regresion_dq"}, nota="(sin query)")) or {}).get("escala")
+t("set_definition_query", {"capa": "regresion_dq", "query": "\"Municipio\" = 'Aledo'"})
+esc_dq = (resultado_de(t("zoom_to_layer", {"nombre": "regresion_dq"}, nota="(con query a un municipio)"))
+          or {}).get("escala")
+comprobar("zoom_to_layer con definition query encuadra lo que deja pasar (escala menor)",
+          bool(esc_total and esc_dq and esc_dq < esc_total / 2), "%s -> %s" % (esc_total, esc_dq))
+t("set_definition_query", {"capa": "regresion_dq", "query": "\"Municipio\" = 'NoExiste_2200'"})
+r = t("zoom_to_layer", {"nombre": "regresion_dq"}, espera_ok=False, nota="(query que no deja pasar nada)")
+comprobar("zoom_to_layer: query vacia lo dice", "ninguna entidad" in str((r or {}).get("error")), str(r)[:110])
+t("set_definition_query", {"capa": "regresion_dq", "query": ""})
+t("select_by_attribute", {"capa": "regresion_dq", "where": "\"Municipio\" = 'Aledo'"})
+info = resultado_de(t("get_layer_info", {"capa": "regresion_dq"}, nota="(con seleccion)")) or {}
+comprobar("get_layer_info: num_features es el total y dice las seleccionadas",
+          info.get("num_features") == 24 and (info.get("seleccionadas") or 0) >= 1, str(info)[:110])
+uv = resultado_de(t("get_unique_values", {"capa": "regresion_dq", "campo": "Municipio"},
+                    nota="(con seleccion)")) or {}
+comprobar("get_unique_values: avisa de que lee solo la seleccion",
+          uv.get("sobre_seleccion") is True and "selecci" in (uv.get("aviso") or ""), str(uv)[:110])
+t("clear_selection", {"capa": "regresion_dq"})
+t("remove_layer", {"capa": "regresion_dq"})
+
+LYR_BORDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
+                         "borde_nulo_color_negro.lyr")
+t("add_layer", {"fuente": LYR_BORDE, "nombre": "regresion_borde"})
+clase = ((resultado_de(t("edit_symbol", {"capa": "regresion_borde"}, nota="(lectura)")) or {})
+         .get("clases") or [{}])[0]
+comprobar("edit_symbol lee el borde esriSLSNull de color vivo como sin_borde",
+          clase.get("sin_borde") is True and clase.get("color_borde") is None, str(clase))
+clase = ((resultado_de(t("edit_symbol", {"capa": "regresion_borde", "color_borde": "#FF0000"},
+                         nota="(color sobre el borde nulo)")) or {}).get("clases") or [{}])[0]
+comprobar("edit_symbol: un color sobre el borde nulo lo hace continuo",
+          clase.get("sin_borde") is False and clase.get("color_borde") == "#FF0000"
+          and clase.get("patron_borde") == "continua", str(clase))
+t("remove_layer", {"capa": "regresion_borde"})
+
 sys.stdout.write("--- limpieza ---" + chr(10))
 t("remove_layer", {"capa": "real_NUEVO.tif"})
 t("remove_layer", {"capa": NOMBRE_VEC})
@@ -1951,4 +2097,11 @@ sys.stdout.write("E_PENDING ('dibujando: ') resuelto con reintento: %s%s"
                  % (REINTENTOS_DIBUJO or "ninguno", chr(10)))
 for nombre, det in fallos:
     sys.stdout.write("   FALLO %-28s %s" % (nombre, det) + chr(10))
-sys.exit(1 if fallos else 0)
+sys.stdout.write("Bloques saltados: %d%s" % (len(SALTADOS), chr(10)))
+for s in SALTADOS:
+    sys.stdout.write("   " + s[:150] + chr(10))
+corto = ok_n + len(fallos) < MINIMO
+if corto:
+    sys.stdout.write("POR DEBAJO DEL MINIMO: %d comprobaciones de %d esperadas "
+                     "(ARCMAP_REGRESION_MINIMO)%s" % (ok_n + len(fallos), MINIMO, chr(10)))
+sys.exit(1 if fallos or corto else 0)

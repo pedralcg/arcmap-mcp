@@ -47,6 +47,44 @@ def _texto(ex):
         return repr(ex)
 
 
+# Sustituir el plano: reintentos con espera creciente (0,5 + 1 + 2 + 4 + 4 s). Lo que
+# retiene el temporal recién escrito suele ser un cliente de sincronización o un antivirus
+# que lo suelta en segundos. Módulo, no constantes locales, para que las pruebas los bajen.
+_REINTENTOS_MOVER = 6
+_ESPERA_MOVER = 0.5
+
+
+def _sustituir(origen, destino):
+    """Pone `origen` en el sitio de `destino` en UN paso (MoveFileExW con
+    REPLACE_EXISTING): si falla, el plano anterior sigue intacto.
+
+    Antes se hacía `os.remove(destino)` + `os.rename(origen, destino)`. Si el rename fallaba
+    (Dropbox o el antivirus con el temporal cogido), el plano viejo ya estaba borrado y el
+    nuevo se quedaba con nombre aleatorio sin que la respuesta lo dijera (N-05, revisión
+    2026-12-09). Python 2.7 no tiene `os.replace`.
+    """
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    mover = kernel32.MoveFileExW
+    mover.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    mover.restype = wintypes.BOOL
+    reemplazar_y_escribir = 0x1 | 0x8   # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+    espera = _ESPERA_MOVER
+    error = 0
+    for intento in range(_REINTENTOS_MOVER):
+        if mover(origen, destino, reemplazar_y_escribir):
+            return intento
+        error = ctypes.get_last_error()
+        if intento < _REINTENTOS_MOVER - 1:
+            time.sleep(espera)
+            espera = min(espera * 2, 4.0)
+    mensaje = ctypes.FormatError(error)
+    if isinstance(mensaje, str):
+        mensaje = mensaje.decode("mbcs", "replace")
+    raise OSError(error, mensaje.strip())
+
+
 def main():
     inicio = time.time()
     try:
@@ -91,24 +129,33 @@ def main():
         if not os.path.isfile(tmp) or os.path.getsize(tmp) == 0:
             raise RuntimeError(u"arcpy no dio error pero no escribió nada")
         sobrescrito = os.path.exists(salida)
-        if sobrescrito:
-            os.remove(salida)
-        os.rename(tmp, salida)
+        reintentos = _sustituir(tmp, salida)
     except Exception as ex:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except Exception:
-            pass
         datos = {"ok": False, "fase": fase, "error": _texto(ex),
-                 "traceback": traceback.format_exc().decode("utf-8", "replace"),
+                 "traceback": traceback.format_exc().decode("mbcs", "replace"),
                  "segundos": round(time.time() - inicio, 1)}
+        if fase == u"moviendo al destino" and os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            # El plano nuevo está hecho y el anterior sigue en su sitio: se conserva el nuevo
+            # y se dice dónde, en vez de borrarlo y perder el export.
+            datos["plano_nuevo_en"] = tmp
+            datos["error"] = (u"el plano se exportó pero no se pudo poner en su sitio (%s); el "
+                              u"anterior sigue intacto en «%s» y el nuevo está en «%s». Cierra lo "
+                              u"que lo tenga abierto (sincronización, visor, antivirus) y "
+                              u"renómbralo, o vuelve a exportar." % (datos["error"], salida, tmp))
+        else:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
         datos.update(rotas or {})
         _responder(datos)
         return 1
 
     datos = {"ok": True, "salida": salida, "bytes": os.path.getsize(salida),
              "sobrescrito": sobrescrito, "segundos": round(time.time() - inicio, 1)}
+    if reintentos:
+        datos["reintentos_al_mover"] = reintentos
     datos.update(rotas or {})
     _responder(datos)
     return 0

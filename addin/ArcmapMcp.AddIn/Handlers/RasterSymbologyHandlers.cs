@@ -356,7 +356,60 @@ namespace ArcmapMcp.AddIn.Handlers
                 res["colores_conservados"] = true;
             if (estadisticas != null)
                 res["estadisticas_calculadas"] = estadisticas;
+            // Como set_graduated_symbology: con cortes fijos, lo que pase del último no se pinta.
+            double? maximo = MaximoDeLaBanda(raster);
+            if (cortesFijos != null && maximo != null && maximo.Value > cortesFijos[cortesFijos.Length - 1])
+                res["aviso"] = "El máximo del ráster (" + Etiqueta(maximo.Value) + ") pasa del último corte ("
+                    + Etiqueta(cortesFijos[cortesFijos.Length - 1]) + "): esos píxeles no se dibujan. Añade un"
+                    + " corte final mayor o igual que el máximo.";
             return res;
+        }
+
+        private static double? MaximoDeLaBanda(IRaster raster)
+        {
+            try
+            {
+                IRasterBandCollection bandas = raster as IRasterBandCollection;
+                if (bandas == null || bandas.Count == 0)
+                    return null;
+                IRasterBand banda = bandas.Item(0);
+                bool tiene;
+                banda.HasStatistics(out tiene);
+                return tiene ? (double?)banda.Statistics.Maximum : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Valores de la tabla de atributos del ráster (campo Value), o null si no tiene:
+        /// sin tabla no se puede saber qué valores existen sin leer el ráster entero.</summary>
+        private static System.Collections.Generic.HashSet<double> ValoresDeLaTabla(IRaster raster)
+        {
+            try
+            {
+                IRasterBandCollection bandas = raster as IRasterBandCollection;
+                if (bandas == null || bandas.Count == 0)
+                    return null;
+                IRasterBand banda = bandas.Item(0);
+                bool tiene;
+                banda.HasTable(out tiene);
+                if (!tiene)
+                    return null;
+                ITable tabla = banda.AttributeTable;
+                int i = tabla.FindField("Value");
+                if (i < 0)
+                    return null;
+                var vistos = new System.Collections.Generic.HashSet<double>();
+                ICursor cursor = tabla.Search(null, false);
+                try
+                {
+                    IRow fila;
+                    while ((fila = cursor.NextRow()) != null)
+                        vistos.Add(Convert.ToDouble(fila.get_Value(i), CultureInfo.InvariantCulture));
+                }
+                finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(cursor); }
+                return vistos;
+            }
+            catch { return null; }
         }
 
         /// <summary>
@@ -430,7 +483,15 @@ namespace ArcmapMcp.AddIn.Handlers
             }
             rl.Renderer = render;
 
-            return new JObject
+            // Leído de vuelta del renderer de la capa (H-11): antes se devolvía lo pedido.
+            var leidoUv = rl.Renderer as IRasterUniqueValueRenderer;
+            if (leidoUv != null)
+            {
+                pintados = new JArray();
+                for (int i = 0; i < leidoUv.get_ClassCount(0) && i < valores.Length; i++)
+                    pintados.Add(JToken.FromObject(leidoUv.get_Value(0, i, 0)));
+            }
+            var r = new JObject
             {
                 ["valores"] = pintados,
                 ["transparentes"] = new JArray(transparentes),
@@ -439,6 +500,23 @@ namespace ArcmapMcp.AddIn.Handlers
                 // (E_INVALIDARG). Se quita en el elemento de leyenda del layout.
                 ["cabecera_leyenda"] = "Value"
             };
+            // Un valor que no existe en el ráster da ok y no pinta nada: con tabla de atributos
+            // se dice cuáles (H-11). Sin tabla no se comprueba, y se dice también.
+            var enTabla = ValoresDeLaTabla(raster);
+            if (enTabla == null)
+                r["valores_comprobados"] = false;
+            else
+            {
+                var ausentes = new JArray(valores.Where(v => !enTabla.Contains(v)).Select(v => (object)v));
+                r["valores_comprobados"] = true;
+                if (ausentes.Count > 0)
+                {
+                    r["valores_sin_pixeles"] = ausentes;
+                    r["aviso"] = ausentes.Count + " valor(es) pedido(s) no están en la tabla del ráster: esas clases"
+                        + " no pintan nada. Ver 'valores_sin_pixeles'.";
+                }
+            }
+            return r;
         }
 
         private static object ValorDePixel(double v)
@@ -686,6 +764,11 @@ namespace ArcmapMcp.AddIn.Handlers
         private static IColor[] LeerPaleta(JToken t, int nClases)
         {
             JArray arr = t as JArray;
+            // Dado pero sin forma de lista ("#FF0000"): antes caía en silencio a la rampa
+            // (H-11, revisión 2026-12-09), contra la doctrina de Parametros.cs.
+            if (arr == null && Parametros.Dado(t))
+                throw new ArgumentException("'colores' es una lista de colores, uno por clase "
+                    + "(ej. [\"#FF0000\", [0, 128, 0]]); se recibió " + t.Type + ".");
             if (arr == null || arr.Count == 0)
                 return null;
             if (arr.Count != nClases)
@@ -707,6 +790,11 @@ namespace ArcmapMcp.AddIn.Handlers
         private static string[] LeerEtiquetas(JToken t, int nClases)
         {
             JArray arr = t as JArray;
+            // En modo 'unico' "auto" no significa nada (no hay cortes de los que sacarlas): se
+            // ignoraba en silencio (H-11). Las etiquetas por defecto ya son los valores.
+            if (arr == null && Parametros.Dado(t))
+                throw new ArgumentException("'etiquetas' aquí es una lista de rótulos, uno por clase; "
+                    + "\"auto\" solo vale en modo 'clasificado'. Sin 'etiquetas', cada clase lleva su valor.");
             if (arr == null || arr.Count == 0)
                 return null;
             if (arr.Count != nClases)

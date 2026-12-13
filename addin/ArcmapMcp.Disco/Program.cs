@@ -219,8 +219,13 @@ namespace ArcmapMcp.Disco
                     // 2. Copia de seguridad y guardado, con el ajuste de rutas del propio documento.
                     if (bak && File.Exists(mxd))
                     {
+                        // Sin pisar el anterior: el segundo lote sobre el mismo plano dejaba en
+                        // el .bak el resultado del primero y el original se perdía (C-06,
+                        // revisión 2026-12-09). Como las configuraciones en install.ps1.
                         string copia = mxd + ".bak";
-                        File.Copy(mxd, copia, true);
+                        if (File.Exists(copia))
+                            copia = mxd + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak";
+                        File.Copy(mxd, copia, false);
                         r["bak"] = copia;
                     }
                     if (origen != null)
@@ -475,12 +480,20 @@ namespace ArcmapMcp.Disco
                 string capa = (string)op["capa"];
                 if (tool == "set_text_element" || tool == "replace_text")
                     anadir("list_layout_elements", new JObject { ["tipo"] = "TEXT_ELEMENT" });
+                // Sin lectura propia salía verificado habiendo comparado solo TOC y leyendas, que
+                // copiar elementos no toca (N-08, revisión 2026-12-09).
+                else if (tool == "copy_layout_elements")
+                    anadir("list_layout_elements", new JObject());
                 else if (tool == "set_legend")
                     anadir("set_legend", new JObject { ["leyenda"] = op["leyenda"], ["indice"] = op["indice"] });
                 else if (tool == "set_labels" && capa != null)
                     anadir("set_labels", new JObject { ["capa"] = capa });
+                // Con 'data_frame' (el localizador) se lee en ese marco: sin él se leía el activo, y
+                // con una homónima allí se verificaba la capa equivocada (N-08).
                 else if (DeSimbologia.Contains(tool) && capa != null)
-                    anadir("edit_symbol", new JObject { ["capa"] = capa });
+                    anadir("edit_symbol", Parametros.Dado(op["data_frame"])
+                        ? new JObject { ["capa"] = capa, ["data_frame"] = op["data_frame"] }
+                        : new JObject { ["capa"] = capa });
                 else if (tool == "set_frame_clip")
                     anadir("set_frame_clip", new JObject { ["data_frame"] = op["data_frame"] });
                 else if (tool == "set_extent" && op["coords"] is JArray && ((JArray)op["coords"]).Count == 4)

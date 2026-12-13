@@ -58,14 +58,24 @@ namespace ArcmapMcp.AddIn.Handlers
             IMaps maps = doc.Maps;
 
             IMap objetivo = null;
+            int iguales = 0;
             var disponibles = new List<string>();
             for (int i = 0; i < maps.Count; i++)
             {
                 IMap m = maps.get_Item(i);
                 disponibles.Add(m.Name);
-                if (objetivo == null && string.Equals(m.Name, nombre, StringComparison.OrdinalIgnoreCase))
-                    objetivo = m;
+                if (string.Equals(m.Name, nombre, StringComparison.OrdinalIgnoreCase))
+                {
+                    iguales++;
+                    if (objetivo == null)
+                        objetivo = m;
+                }
             }
+            // Con dos homónimos se activaba el primero en silencio y el segundo era inalcanzable
+            // (H-12, revisión 2026-12-09). No se elige por ti, como en MapaDelLayout.
+            if (iguales > 1)
+                throw new ArgumentException("Hay " + iguales + " data frames llamados '" + nombre + "' y no se elige"
+                    + " por ti: renombra uno en ArcMap (Propiedades del data frame > General) y repite.");
             if (objetivo == null)
                 throw new ArgumentException("Data frame no encontrado: " + nombre
                     + ". Disponibles: " + string.Join(", ", disponibles));
@@ -113,6 +123,16 @@ namespace ArcmapMcp.AddIn.Handlers
             }
             else
             {
+                // Las capas de 'excluir' se resuelven ANTES de recortar: antes se recortaba y luego
+                // fallaba al buscar una capa mal escrita, y el data frame se quedaba recortado con
+                // la respuesta de error (H-08, revisión 2026-12-09).
+                ESRI.ArcGIS.esriSystem.SetClass excluidas = null;
+                if (excluir != null)
+                {
+                    excluidas = new ESRI.ArcGIS.esriSystem.SetClass();
+                    foreach (JToken t in excluir)
+                        excluidas.Add(MapHandlers.FindLayer(map, (string)t));
+                }
                 if (capa != null)
                 {
                     IFeatureLayer fl = MapHandlers.FindLayer(map, capa) as IFeatureLayer;
@@ -129,13 +149,8 @@ namespace ArcmapMcp.AddIn.Handlers
                 else if (clip.ClipType != esriMapClipType.esriMapClipShape)
                     throw new ArgumentException("El data frame no está recortado a una forma: indica 'capa' para"
                         + " recortarlo; 'excluir' solo dice qué capas se libran del recorte.");
-                if (excluir != null)
-                {
-                    var set = new ESRI.ArcGIS.esriSystem.SetClass();
-                    foreach (JToken t in excluir)
-                        set.Add(MapHandlers.FindLayer(map, (string)t));
-                    clip.ClipFilter = set;
-                }
+                if (excluidas != null)
+                    clip.ClipFilter = excluidas;
             }
 
             ((IActiveView)map).ContentsChanged();

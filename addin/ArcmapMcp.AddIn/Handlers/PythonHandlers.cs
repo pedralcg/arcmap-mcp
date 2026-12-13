@@ -31,7 +31,7 @@ namespace ArcmapMcp.AddIn.Handlers
     /// </summary>
     internal static class PythonHandlers
     {
-        private static readonly TimeSpan SubprocessTimeout = LeerTimeout("ARCMAP_SUBPROCESS_TIMEOUT", 1800);
+        internal static readonly TimeSpan SubprocessTimeout = LeerTimeout("ARCMAP_SUBPROCESS_TIMEOUT", 1800);
         private static readonly TimeSpan StaStepTimeout = TimeSpan.FromSeconds(60);
 
         // Margen para que los pipes del runner den EOF una vez el proceso ya ha salido.
@@ -192,7 +192,7 @@ namespace ArcmapMcp.AddIn.Handlers
 
         /// <summary>Timeout en segundos desde variable de entorno, con defecto.
         /// Un valor ilegible o &lt;= 0 no rompe el add-in: se usa el defecto.</summary>
-        private static TimeSpan LeerTimeout(string variable, int defectoSegundos)
+        internal static TimeSpan LeerTimeout(string variable, int defectoSegundos)
         {
             int segundos;
             string bruto = Environment.GetEnvironmentVariable(variable);
@@ -204,7 +204,7 @@ namespace ArcmapMcp.AddIn.Handlers
         // Copiar el documento (SaveAsDocument) es lo unico que puede tardar de verdad
         // en el hilo STA: un mxd con decenas de capas y rasters pesados se va a varios
         // minutos, y durante ese rato ArcMap parece colgado y el puente, muerto.
-        private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(600);
+        internal static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(600);
 
         private const string AvisoSnapshot =
             "execute_arcpy corre fuera del proceso de ArcMap, sobre una COPIA del documento: lecturas, "
@@ -610,6 +610,10 @@ namespace ArcmapMcp.AddIn.Handlers
                                       TimeSpan? timeout = null, string mxdOriginal = null)
         {
             TimeSpan tope = timeout ?? SubprocessTimeout;
+            // El barrido de %TEMP% solo corría al tomar un snapshot: con execute_arcpy sin
+            // documento o las ambientales, los job_*.json de los timeouts se acumulaban sin
+            // límite (N-12, revisión 2026-12-09). Una vez por sesión, como antes.
+            BarrerRestos(null);
             string runner = ExtraerRunner();
             string stamp = Guid.NewGuid().ToString("N");
             string jobPath = Path.Combine(WorkDir(), "job_" + stamp + ".json");
@@ -651,10 +655,20 @@ namespace ArcmapMcp.AddIn.Handlers
                     // subprocess si el otro pipe se llena (~4 KB de mensajes de arcpy).
                     var salida = new StringBuilder();
                     var errores = new StringBuilder();
+                    // e.Data == null es el EOF de cada pipe: con estos dos avisos se espera de
+                    // verdad al vaciado, y acotado (N-10: ver el remate de abajo).
+                    var finSalida = new System.Threading.ManualResetEvent(false);
+                    var finErrores = new System.Threading.ManualResetEvent(false);
                     p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
-                    { if (e.Data != null) salida.AppendLine(e.Data); };
+                    {
+                        if (e.Data == null) { finSalida.Set(); return; }
+                        lock (salida) salida.AppendLine(e.Data);
+                    };
                     p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
-                    { if (e.Data != null) errores.AppendLine(e.Data); };
+                    {
+                        if (e.Data == null) { finErrores.Set(); return; }
+                        lock (errores) errores.AppendLine(e.Data);
+                    };
                     p.BeginOutputReadLine();
                     p.BeginErrorReadLine();
 
@@ -723,15 +737,27 @@ namespace ArcmapMcp.AddIn.Handlers
                     // Se acota: como mucho FlushSalidaTimeout esperando el vaciado. Si no
                     // llega, se sigue con lo que haya — perder unas líneas de stderr es
                     // barato; colgar el puente, no.
-                    if (!p.WaitForExit((int)FlushSalidaTimeout.TotalMilliseconds))
+                    // Hasta la 2.20.0 esto era `WaitForExit(10000)`, que en .NET Framework NO
+                    // espera a los pipes (solo la sobrecarga sin argumentos): con el hijo muerto
+                    // volvía en 0 ms y esta rama no se ejecutaba nunca (N-10, revisión
+                    // 2026-12-09, medido con un nieto que retenía el pipe 6 s). Ahora se espera
+                    // al EOF de cada flujo, que los lectores asíncronos señalan.
+                    // Una tras otra y no WaitAll: WaitAll de varios handles no se admite en un hilo STA.
+                    var drenaje = Stopwatch.StartNew();
+                    bool vaciado = finSalida.WaitOne(FlushSalidaTimeout)
+                        && finErrores.WaitOne(FlushSalidaTimeout - drenaje.Elapsed > TimeSpan.Zero
+                                              ? FlushSalidaTimeout - drenaje.Elapsed : TimeSpan.Zero);
+                    if (!vaciado)
                         Log.Error("runner '" + op + "' ya terminó, pero sus pipes no dieron EOF en "
                                   + FlushSalidaTimeout.TotalSeconds + " s: algo heredó la salida y sigue"
                                   + " vivo (proceso auxiliar de arcpy). Se continúa; la salida capturada"
                                   + " puede estar incompleta.");
                     exitCode = p.ExitCode;
-                    stderr = errores.ToString();
-                    if (salida.Length > 0)
-                        Log.Info("runner '" + op + "' stdout: " + Recortar(salida.ToString()));
+                    string stdout;
+                    lock (errores) stderr = errores.ToString();
+                    lock (salida) stdout = salida.ToString();
+                    if (stdout.Length > 0)
+                        Log.Info("runner '" + op + "' stdout: " + Recortar(stdout));
                 }
 
                 if (!File.Exists(outPath))
@@ -871,7 +897,15 @@ namespace ArcmapMcp.AddIn.Handlers
                 JObject r = RunJob(op, parameters, snap.Ruta, timeout, snap.Original);
                 JObject res = r["result"] as JObject;
                 if (res != null)
+                {
                     res["snapshot_via"] = snap.Via;
+                    // Las de Data Driven Pages leen el .mxd GUARDADO: set_text_element +
+                    // export_ddp sin save_mxd daba ok y un atlas con el texto viejo (C-02,
+                    // revisión 2026-12-09). execute_arcpy lleva su propio aviso.
+                    if (op != "execute_code" && snap.Via != ViaSesion)
+                        res["aviso_documento"] = "Trabaja sobre el .mxd GUARDADO EN DISCO: lo que hayas"
+                            + " cambiado en la sesión sin guardar no está aquí. Guarda antes con save_mxd.";
+                }
                 return r;
             }
             finally

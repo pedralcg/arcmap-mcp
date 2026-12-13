@@ -10,7 +10,10 @@
     <LangVersion>7.3</LangVersion>
     <RootNamespace>ArcmapMcp.Disco</RootNamespace>
     <AssemblyName>arcmap-mcp-disco</AssemblyName>
-    <Version>2.19.0</Version>
+    <Version>2.20.0</Version>
+    <!-- Sin el «+<commit>» que el SDK añade al ProductVersion: el commit es el de la rama
+         local, que tras el squash no existe en GitHub (P-07, revisión 2026-12-09). -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 
     <!-- Version de ArcGIS contra la que se compila; igual que en el add-in. -->
@@ -30,27 +33,27 @@
 
   <ItemGroup>
     <Reference Include="ESRI.ArcGIS.Version">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.Version\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Version.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.Version\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Version.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ESRI.ArcGIS.System">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.System\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.System.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.System\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.System.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ESRI.ArcGIS.Carto">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.Carto\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Carto.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.Carto\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Carto.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ESRI.ArcGIS.Geodatabase">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.Geodatabase\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Geodatabase.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.Geodatabase\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Geodatabase.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ESRI.ArcGIS.Display">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.Display\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Display.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.Display\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Display.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ESRI.ArcGIS.Geometry">
-      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\ESRI.ArcGIS.Geometry\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Geometry.dll</HintPath>
+      <HintPath>$(ArcGISGacDir)\ESRI.ArcGIS.Geometry\v4.0_$(ArcGISGacVersion)__8fc3cc631e44ad86\ESRI.ArcGIS.Geometry.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

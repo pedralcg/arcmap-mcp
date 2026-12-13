@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-# Repro del bloqueo de Dropbox (pendiente arcmap-mcp-reintento-bloqueo-dropbox).
+# Repro del bloqueo de una carpeta sincronizada (Dropbox) al guardar y reabrir enseguida.
 # Uso (Python 2.7 de ArcGIS, con ArcMap CERRADO):
 #   C:\Python27\ArcGIS10.5\python.exe tests\repro_bloqueo_dropbox.py <carpeta> <shapefile fuente> [N]
 #   <carpeta>: carpeta de prueba en el Dropbox con una COPIA del plano llamada copia_Plano02.mxd
 #   (sin marcos OLE: guardarlo desde arcpy lo corromperia).
-# Resultado del 2026-10-10 en el Dropbox de trabajo: 40 pasos, 0 fallos (no se reproduce). Junto con
+# Resultado del 2026-10-10 en una carpeta de Dropbox: 40 pasos, 0 fallos (no se reproduce). Junto con
 # edit_mxd_lote y export_mxd_lote encadenados, 54 pasos sin un fallo.
 # Solo trabaja sobre COPIAS en la carpeta de prueba que recibe como argumento.
 # 1) arcpy: guardar el .mxd y abrirlo en seguida, N veces.

@@ -78,28 +78,39 @@ class _Espera(int):
     separar. Es un `int` de verdad, así que `socket.settimeout` lo traga igual.
     """
 
-    def __new__(cls, variable, defecto):
-        espera = super().__new__(cls, int(os.environ.get(variable, str(defecto))))
+    def __new__(cls, variable, defecto, margen=0, minimo=0):
+        espera = super().__new__(cls, max(_entero_entorno(variable, defecto), minimo) + margen)
         espera.variable = variable
         return espera
 
 
-TIMEOUT = _Espera("ARCMAP_BRIDGE_TIMEOUT", 60)  # tools rápidas
+def _entero_entorno(variable, defecto):
+    """Segundos de una variable de entorno; ilegible o <= 0, el defecto (como el add-in)."""
+    try:
+        v = int(os.environ.get(variable, ""))
+    except ValueError:
+        return defecto
+    return v if v > 0 else defecto
+
+
+# Desde la 2.20.0 cada variable es el tope DEL ADD-IN, que la lee igual (McpServer.cs), y el
+# servidor espera ese tope más un margen: así vence siempre primero el add-in, que responde
+# un error que dice qué pasó, y no un corte mudo de socket. Antes el add-in tenía constantes
+# y subir estas variables solo alargaba la espera de aquí (N-03, revisión 2026-12-09). Como
+# el puerto: la misma variable en los dos extremos.
+TIMEOUT = _Espera("ARCMAP_BRIDGE_TIMEOUT", 60, margen=5)  # tools rápidas (antes 60/60: empate)
 # Comandos LARGOS que el add-in atiende en el hilo de ArcMap (exports de layout,
-# run_geoprocessing, calculate_geometry): allí su tope es LongHandlerTimeout, 1800 s.
-# 1860 = 1800 + un minuto de margen. Antes valía 1800 clavados y el empate lo ganaba
-# el socket.
-GP_TIMEOUT = _Espera("ARCMAP_GP_TIMEOUT", 1860)  # 30 min + margen
-# Comandos que el add-in despacha a un handler de FONDO (las 3 de Data Driven Pages
-# y las 5 ambientales): ahí el peor caso legítimo no es un solo tope, es una suma.
-# DDP paga snapshot del documento (hasta 600 s) + subprocess del runner (1800 s) =
-# 2400 s; las ambientales, subprocess (1800 s) + el paso STA de añadir-al-mapa (60 s).
-# Por encima de todo eso el add-in tiene un techo de seguridad de 2700 s
-# (FondoTimeout) que SIEMPRE responde algo, así que el margen se cuenta sobre él.
-FONDO_TIMEOUT = _Espera("ARCMAP_FONDO_TIMEOUT", 2760)  # 2700 del add-in + margen
+# run_geoprocessing, calculate_geometry).
+GP_TIMEOUT = _Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)
+# Comandos que el add-in despacha a un handler de FONDO (las 3 de Data Driven Pages y las
+# 5 ambientales): su techo es el mayor entre ARCMAP_FONDO_TIMEOUT (2700) y snapshot (600) +
+# subprocess (ARCMAP_SUBPROCESS_TIMEOUT, 1800) + 300, para que subir el subprocess no suelte
+# el candado con el runner vivo (N-04).
+FONDO_TIMEOUT = _Espera("ARCMAP_FONDO_TIMEOUT", 2700, margen=60,
+                        minimo=600 + _entero_entorno("ARCMAP_SUBPROCESS_TIMEOUT", 1800) + 300)
 # Guardar el documento: el add-in le da 600 s (un .mxd con decenas de capas y ráster
 # pesado no se escribe en 60).
-SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 630)
+SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 600, margen=30)
 # execute_arcpy es interactivo y NO debe esperar 30 min: a los 120 s el cliente MCP
 # ya ha dado la llamada por colgada, así que un techo alto solo sirve para que el
 # fallo no tenga forma de error (nos costó las sesiones del 27-jul y del 29-jul).
@@ -107,13 +118,14 @@ SAVE_TIMEOUT = _Espera("ARCMAP_SAVE_TIMEOUT", 630)
 # primero el timeout del add-in, que mata el subproceso y devuelve un error que dice
 # en qué FASE se quedó el runner, en vez de un corte mudo de socket que además deja
 # el runner huérfano vivo (y un runner huérfano impide cerrar ArcMap).
-EXEC_TIMEOUT = _Espera("ARCMAP_EXEC_TIMEOUT_CLIENTE", 930)
-# El par 930/900 solo cuadra cuando la copia del documento es instantánea (copia del
-# .mxd del disco, el caso normal). Con `serializar_sesion=True` el add-in gasta hasta
-# 600 s (SnapshotTimeout) en SaveAsDocument ANTES de que empiecen a contar sus 900 s:
-# peor caso 1500 s, y con 930 aquí volvía a ganar el corte mudo de socket. Se le da
-# presupuesto propio en vez de subir el de todas las llamadas, que son interactivas.
-EXEC_SESION_TIMEOUT = _Espera("ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE", 1560)  # 600 + 900 + margen
+# ARCMAP_EXEC_TIMEOUT_CLIENTE, si está, manda (compatibilidad con quien ya la usaba).
+EXEC_TIMEOUT = _Espera("ARCMAP_EXEC_TIMEOUT_CLIENTE", _entero_entorno("ARCMAP_EXEC_TIMEOUT", 900) + 30)
+# El par cliente/add-in solo cuadra cuando la copia del documento es instantánea (copia
+# del .mxd del disco, el caso normal). Con `serializar_sesion=True` el add-in gasta hasta
+# 600 s (SnapshotTimeout) en SaveAsDocument ANTES de que empiecen a contar los del
+# runner: se le da presupuesto propio en vez de subir el de todas las llamadas.
+EXEC_SESION_TIMEOUT = _Espera("ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE",
+                              600 + _entero_entorno("ARCMAP_EXEC_TIMEOUT", 900) + 60)
 # Cuánto se deja dibujar a ArcMap cuando un export llega con el mapa aún pintando
 # (E_PENDING). La espera va AQUÍ, fuera de ArcMap, a propósito: ver _exportar.
 ESPERA_DIBUJO = _Espera("ARCMAP_ESPERA_DIBUJO", 120)
@@ -180,6 +192,10 @@ _MINIMOS_ADDIN = {
     "apply_symbology_from_layer": {"data_frame": "2.19.0"},
     "extract_picture": {None: "2.19.0"},
     "describe_layout": {None: "2.19.0"},
+    # El runner de un add-in anterior ignora 'sobrescribir' y pisa el PDF sin avisar: la
+    # protección de la 2.20.0 no existiría. Se manda siempre (False por defecto), así que en
+    # la práctica export_ddp exige la 2.20.0.
+    "export_ddp": {"sobrescribir": "2.20.0"},
 }
 
 
@@ -335,6 +351,15 @@ class ArcMapClient:
                         "atascado'. Si hay un geoproceso, SIGUE CORRIENDO dentro de "
                         "ArcMap: no lo relances. Para esperar más en llamadas como esta "
                         "la variable es %s (ahora %ss)." % (eff, variable, eff))}
+                except (ConnectionResetError, ConnectionAbortedError) as ex:
+                    # ArcMap murió (o se cerró) a media respuesta: antes salía el
+                    # [WinError 10054] crudo, sin `estado`, y la versión del add-in no se
+                    # olvidaba (N-12, revisión 2026-12-09). Es un puente caído: lo que se
+                    # estaba haciendo quizá llegó a hacerse, y hay que mirarlo al volver.
+                    return {"ok": False, "estado": "puente_caido", "error": (
+                        "PUENTE CAIDO a mitad de la respuesta (%s): ArcMap se cerró o se colgó"
+                        " mientras atendía '%s'. Si vuelve, comprueba si el cambio llegó a"
+                        " hacerse antes de repetirlo." % (ex.__class__.__name__, ctype))}
                 if not chunk:
                     break
                 buf += chunk
@@ -933,7 +958,9 @@ def _a_tupla(version):
 @mcp.tool()
 def ping() -> dict:
     """
-    Comprueba que el puente dentro de ArcMap responde (y versión de ArcGIS).
+    Comprueba que el puente dentro de ArcMap responde: trae la versión del add-in, el
+    documento abierto, el data frame activo y su número de capas. La versión de ArcGIS,
+    en `get_arcmap_info`.
 
     Los tres estados posibles y qué hacer con cada uno:
       - Responde            → puente vivo, adelante.
@@ -955,6 +982,11 @@ def ping() -> dict:
     ArcMap ocupado por otra cosa (un geoproceso lanzado a mano, un diálogo modal):
     entonces espera al hilo y puede acabar en timeout. Que no responda nunca es señal
     de puente caído, no de puente ocupado.
+
+    Desde la 2.20.0 también el SERVIDOR lo atiende mientras otra herramienta está en
+    marcha: las herramientas corren en hilos y `ping` no hace cola detrás de ellas
+    (antes esperaba a que acabara la herramienta en curso, así que «llamar a ping
+    ahora» no era posible desde el mismo cliente).
     """
     return _client.send("ping")
 
@@ -1045,7 +1077,8 @@ def export_jpg(salida: str, dpi: int = 230, sobrescribir: bool = True) -> dict:
     Solo sabe exportar el documento abierto, y la respuesta trae `documento` con su
     ruta: compruébalo. Para exportar OTROS .mxd del disco, `export_mxd_lote`. Un
     argumento que la tool no declara (`mxd=`, `resolucion=`) es error, no se ignora.
-    Si ArcMap sigue dibujando (E_PENDING) se reintenta hasta 3 veces y se dice.
+    Si ArcMap sigue dibujando (E_PENDING) se reintenta cada 3 s hasta ARCMAP_ESPERA_DIBUJO (120 s)
+    y la respuesta lo dice en `aviso_dibujo`.
 
     Mismas reglas que `export_pdf`: ruta absoluta, `dpi` 24-600, `sobrescribir` y
     `sobrescrito` en la respuesta. Vale `.jpg` o `.jpeg`. La espera la gobierna
@@ -1138,6 +1171,12 @@ def execute_arcpy(code: str, usar_documento: bool | None = None,
     bucle sobre documentos, imprime una línea por documento hecho y sabrás por dónde
     iba. Un `UnicodeEncodeError` suele ser `str(ex)` sobre un mensaje con tildes:
     usa `unicode(ex)`.
+
+    **Texto con tildes, siempre con `u`**: `u"C:\\datos\\Áreas.shp"` (o `ur"..."`).
+    En Python 2, `"...Áreas..."` sin `u` son bytes UTF-8 y Windows los lee con otra
+    codificación: la ruta no se encuentra (`os.path.exists` da False sobre un fichero
+    que existe). Si el código lleva literales así, la respuesta trae `aviso_literales`
+    con las líneas.
 
     Para EXPORTAR varios .mxd no uses un bucle aquí: un proceso arcpy que ya ha
     exportado un layout no vuelve a exportar otro. Usa `export_mxd_lote`.
@@ -1232,7 +1271,7 @@ def list_ddp(max_valores: int = 500) -> dict:
 @mcp.tool()
 def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
                valores: list = None, un_pdf_por_pagina: bool = False,
-               dpi: int = 300) -> dict:
+               dpi: int = 300, sobrescribir: bool = False) -> dict:
     """
     Exporta el atlas (Data Driven Pages) a PDF.
 
@@ -1243,7 +1282,15 @@ def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
       - `valores=[...]`   : por valores del campo índice (ej. expedientes concretos);
                             se convierten a IDs de página automáticamente.
     `un_pdf_por_pagina=False` -> un único PDF multipágina; True -> un PDF por página
-    (nombrado por el valor del índice). `dpi` resolución (300 por defecto).
+    (nombrado por el valor del índice). `dpi` resolución (300 por defecto, de 24 a 600).
+    `salida` es una ruta absoluta. Un PDF que ya existe no se sobrescribe sin
+    `sobrescribir=True` (la respuesta dice `sobrescrito`). Un `modo` que no sea ALL o
+    CURRENT, o `rango` y `valores` a la vez, se rechazan.
+
+    **Lee el .mxd GUARDADO en disco**, no la sesión: lo cambiado sin guardar (un
+    `set_text_element`, una capa encendida) no sale en el PDF. Guarda antes con
+    `save_mxd`; la respuesta lo recuerda con `aviso_documento`. Lo mismo vale para
+    `list_ddp` y `goto_ddp_page`.
 
     Con `valores`, los que NO existan en la capa índice vuelven listados en
     `valores_no_encontrados` y con un `aviso`: la exportación sigue con los que sí
@@ -1255,7 +1302,7 @@ def export_ddp(salida: str, modo: str = "ALL", rango: str = None,
     """
     return _client.send("export_ddp", {
         "salida": salida, "modo": modo, "rango": rango, "valores": valores,
-        "un_pdf_por_pagina": un_pdf_por_pagina, "dpi": dpi,
+        "un_pdf_por_pagina": un_pdf_por_pagina, "dpi": dpi, "sobrescribir": sobrescribir,
     }, timeout=FONDO_TIMEOUT)
 
 
@@ -1561,15 +1608,18 @@ def replace_text(cambios: dict, ambitos: list = None, palabra_completa: bool = T
       antes que las palabras sueltas que contienen.
     - `palabra_completa` (True): «Area» no cambia dentro de «Areas» ni de «Fareas».
     - `conservar_mayusculas` (True): «AREA» → «ÁREA», «Area» → «Área», «area» → «área». Las
-      mayúsculas propias del reemplazo (siglas, nombres) no se bajan nunca:
+      mayúsculas propias del reemplazo (las que van después de la primera letra: siglas,
+      nombres compuestos) no se bajan nunca:
       `{"Murcia": "Región de Murcia"}` da «Región de Murcia», y `{"Rn2000": "RN2000"}`, «RN2000».
+      Un cambio que es SOLO de mayúsculas (`{"KM": "km"}`) se aplica tal cual se pide.
     - `ambitos`: cualquiera de `textos`, `capas`, `clases`, `encabezados` (por defecto todos).
-      Las capas son las del data frame activo.
+      Las capas son las del data frame activo. Un nombre de capa que quedaría con `/`, `\\`,
+      `#` o empezando por `visible:`/`fuente:` no se cambia: sale en `omitidos` con su motivo.
     - Las etiquetas de formato de los textos (`<BOL>`, `<FNT name='Arial'>`) no se tocan.
     - `simular=True`: dice qué cambiaría, sin tocar nada.
 
     La respuesta trae `cambiados`, `por_ambito` y la lista `cambios` (ámbito, dónde, antes y
-    ahora). También es operación de `edit_mxd_lote`.
+    ahora); si renombró capas, `leyendas_refrescadas`. También es operación de `edit_mxd_lote`.
     """
     params = {"cambios": cambios, "palabra_completa": palabra_completa,
               "conservar_mayusculas": conservar_mayusculas, "simular": simular}
@@ -1581,9 +1631,13 @@ def replace_text(cambios: dict, ambitos: list = None, palabra_completa: bool = T
 @mcp.tool()
 def goto_ddp_page(pagina: int = None, valor: str = None) -> dict:
     """
-    Sitúa el atlas en una página y refresca la vista. Indica `pagina` (ID 1-based)
+    Lleva la VISTA al encuadre de una página del atlas. Indica `pagina` (ID 1-based)
     o `valor` (un valor del campo índice; se resuelve a su página). Devuelve el ID,
     el valor de la página y la escala resultante.
+
+    Solo el encuadre: el atlas de la sesión NO cambia de página, así que los textos
+    dinámicos y las definition queries por página siguen en la anterior. Para un PDF de
+    esa página, `export_ddp(valores=[...])` con su valor, no este + `export_pdf`.
 
     Resuelve la página sobre una COPIA del documento y aplica el encuadre a la
     sesión viva: la espera la gobierna ARCMAP_FONDO_TIMEOUT.
@@ -1649,7 +1703,8 @@ def get_canvas_screenshot(modo: str = "vista", dpi: int = 96):
     instante (equivalente a get_canvas_screenshot de QGIS), sin escribir un archivo.
 
     `modo="vista"` renderiza el data frame activo; `modo="layout"` la página completa.
-    `dpi` 96 por defecto (payload pequeño; sube para más detalle). Ideal en bucles de
+    `dpi` 96 por defecto (payload pequeño; sube para más detalle, hasta 300: la imagen
+    vuelve en base64 dentro de la respuesta). Otro `modo` es error. Ideal en bucles de
     QA visual: aplicar un filtro/escala y "ver" el resultado.
 
     Solo se captura con garantías la vista ACTIVA de ArcMap: si pides la otra, llega la
@@ -1705,6 +1760,10 @@ def get_unique_values(capa: str, campo: str, where: str = None,
     lee en el hilo de ArcMap, y pedir un campo casi único (OBJECTID, una coordenada)
     sobre una capa regional lo dejaba congelado hasta el final. Si se corta, la
     respuesta trae `truncado: true`: nunca se recorta en silencio.
+
+    Con entidades seleccionadas recorre SOLO la selección, como ArcMap: la respuesta lo
+    dice con `sobre_seleccion`, `seleccionadas` y un `aviso`. Para los valores de toda la
+    capa, `clear_selection` antes.
     """
     return _client.send("get_unique_values", {"capa": capa, "campo": campo,
                                               "where": where, "max_valores": max_valores})
@@ -1733,6 +1792,10 @@ def get_layer_info(capa: str, data_frame: str = None) -> dict:
     """
     Detalle de una capa: tipo de geometría, CRS, extent, nº de entidades, campos y
     ruta de la fuente. Un vistazo completo antes de filtrar o simbolizar.
+
+    `num_features` es el total de la capa con su definition query, sin mirar la
+    selección (como `extent`); `seleccionadas` dice cuántas hay seleccionadas. Para
+    contar dentro de la selección, `count_features`.
 
     `data_frame` (opcional): busca la capa en ese marco, sin activarlo.
     """
@@ -2924,15 +2987,21 @@ def set_extent(coords: list = None, capa: str = None) -> dict:
 
 @mcp.tool()
 def get_workspace() -> dict:
-    """Devuelve el workspace y scratch workspace actuales de `arcpy.env`."""
+    """Devuelve el workspace fijado con `set_workspace` (el de los tres listados).
+
+    Es estado del add-in, no `arcpy.env`: ni `run_geoprocessing` ni `execute_arcpy` lo
+    leen, y `scratch_workspace` sale siempre vacío."""
     return _client.send("get_workspace")
 
 
 @mcp.tool()
 def set_workspace(workspace: str) -> dict:
     """
-    Fija `arcpy.env.workspace` (gdb o carpeta) — base para list_feature_classes /
-    list_tables / list_rasters y destino por defecto de geoprocesos.
+    Fija el workspace (gdb o carpeta) de `list_feature_classes`, `list_tables` y
+    `list_rasters` cuando no se les pasa uno.
+
+    NO es `arcpy.env.workspace`: no cambia dónde escriben `run_geoprocessing` ni
+    `execute_arcpy`. Para eso, rutas completas en los parámetros del geoproceso.
     """
     return _client.send("set_workspace", {"workspace": workspace})
 
@@ -3330,20 +3399,74 @@ _SUMAS_AUDITOR = ("num_rotas_en_plano", "num_rotas", "num_con_query_en_plano",
 _CORTE_TIMEOUTS_SEGUIDOS = 2
 
 
+_VERSIONES_ARCGIS = ("10.8", "10.7", "10.6", "10.5", "10.4")
+
+
+def _leer_registro_hklm(clave, valor):
+    """Un valor de HKLM, o None. Fuera de Windows (CI en Ubuntu) siempre None."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, clave) as k:
+            return winreg.QueryValueEx(k, valor or "")[0]
+    except OSError:
+        return None
+
+
 def _python27_arcgis():
-    """Ruta del Python 2.7 de ArcGIS, o None. Se puede forzar con ARCMAP_PYTHON27."""
+    r"""Ruta del Python 2.7 de ArcGIS, o None. Se puede forzar con ARCMAP_PYTHON27.
+
+    Mismo criterio que el add-in (`Python27.cs`) e `install.ps1`: primero la versión de
+    ArcMap instalada, después el registro de ESRI (`ESRI\Python10.x\PythonDir`), el de
+    PythonCore 2.7 y por último `C:\Python27\ArcGIS10.*` de mayor a menor. Antes se tomaba
+    la primera subcarpeta de `C:\Python27` en orden inverso con un `python.exe`, que elegía
+    `ArcGISx6410.x` (el de 64 bits del geoproceso en segundo plano) antes que `ArcGIS10.x` y
+    cualquier otra carpeta con un intérprete (N-07, revisión 2026-12-09).
+    """
     forzado = os.environ.get("ARCMAP_PYTHON27")
     if forzado and os.path.isfile(forzado):
         return forzado
-    for base in (r"C:\Python27", r"C:\Python27_x64"):
-        try:
-            nombres = os.listdir(base)
-        except OSError:
-            continue
-        for nombre in sorted(nombres, reverse=True):
-            cand = os.path.join(base, nombre, "python.exe")
-            if os.path.isfile(cand):
-                return cand
+    versiones = []
+    try:
+        local = _version_arcmap_local()
+    except Exception:
+        local = None
+    if local:
+        versiones.append(".".join(str(local).split(".")[:2]))
+    versiones += [v for v in _VERSIONES_ARCGIS if v not in versiones]
+
+    for v in versiones:
+        for raiz in (r"SOFTWARE\Wow6432Node\ESRI\Python", r"SOFTWARE\ESRI\Python"):
+            carpeta = _leer_registro_hklm(raiz + v, "PythonDir")
+            if not carpeta:
+                continue
+            # PythonDir es unas veces el home y otras su padre (C:\Python27\).
+            for cand in (os.path.join(carpeta, "python.exe"),
+                         os.path.join(carpeta, "ArcGIS" + v, "python.exe")):
+                if os.path.isfile(cand):
+                    return cand
+    for clave in (r"SOFTWARE\Wow6432Node\Python\PythonCore\2.7\InstallPath",
+                  r"SOFTWARE\Python\PythonCore\2.7\InstallPath"):
+        carpeta = _leer_registro_hklm(clave, None)
+        if carpeta and os.path.isfile(os.path.join(carpeta, "python.exe")):
+            return os.path.join(carpeta, "python.exe")
+
+    base = r"C:\Python27"
+    try:
+        nombres = os.listdir(base)
+    except OSError:
+        return None
+    # Solo ArcGIS10.* (no ArcGISx64…): primero las versiones candidatas, luego el resto
+    # de mayor a menor.
+    arcgis = [n for n in nombres if n.startswith("ArcGIS10.")]
+    orden = ["ArcGIS" + v for v in versiones if "ArcGIS" + v in arcgis]
+    orden += sorted((n for n in arcgis if n not in orden), key=lambda n: _clave_version(n[len("ArcGIS"):]) or (0,), reverse=True)
+    for nombre in orden:
+        cand = os.path.join(base, nombre, "python.exe")
+        if os.path.isfile(cand):
+            return cand
     return None
 
 
@@ -3727,11 +3850,39 @@ def _ejecutar_vigilando(args, timeout, corte_sin_cpu, intervalo=5.0):
         except subprocess.TimeoutExpired:
             pass
     if motivo:
-        proc.kill()
+        _matar_arbol(proc)
     proc.wait()
     for h in hilos:
         h.join(5)
     return proc.returncode, salida["out"], salida["err"], motivo
+
+
+def _timeout_valido(timeout_por_documento):
+    """None si vale; si no, la respuesta de error. Entero y >= 1."""
+    try:
+        valor = int(timeout_por_documento)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "timeout_por_documento debe ser un entero (segundos)."}
+    if valor < 1:
+        return {"ok": False, "error": "timeout_por_documento debe ser >= 1."}
+    return None
+
+
+def _matar_arbol(proc):
+    """El proceso y sus hijos, como el add-in (`taskkill /T`, PythonHandlers.MatarArbol):
+    arcpy lanza auxiliares que sobreviven a un kill del padre y siguen sujetando los
+    pipes y el .mxd (N-12, revisión 2026-12-09). El kill pelado queda de red."""
+    import subprocess
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                           timeout=15, **SIN_VENTANA)
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 @mcp.tool()
@@ -3853,7 +4004,9 @@ def export_mxd_lote(mxds: list, formato: str = "jpg", dpi: int = 230,
                 resultados.append(fila)
                 continue
             n_ole, _err_ole = _mxd_marcos_ole(ruta)
-            if n_ole:
+            # Sin poder contarlos (None) se trata como si los tuviera: con ArcMap abierto, lanzar
+            # el arcpy de fuera sobre uno que sí los tenga lo cuelga (N-09).
+            if n_ole or n_ole is None:
                 if arcmap_abierto is None:
                     arcmap_abierto = _arcmap_en_marcha()
                 if arcmap_abierto:
@@ -3861,9 +4014,11 @@ def export_mxd_lote(mxds: list, formato: str = "jpg", dpi: int = 230,
                     # y arrastra a los procesos que abren otros .mxd a la vez (2026-10-06:
                     # cinco matados a mano). Ni se lanza: fallido, porque el plano no sale.
                     fila["marcos_ole"] = n_ole
-                    fila["error"] = ("no se exporta: tiene %d marco(s) OLE y ArcMap está abierto, y "
-                                     "en ese caso el arcpy de fuera se queda colgado al cargarlo. "
-                                     "Repite con ArcMap cerrado." % n_ole)
+                    cuantos = ("tiene %d marco(s) OLE" % n_ole if n_ole
+                               else "no se pudieron contar sus marcos OLE (%s)" % _err_ole)
+                    fila["error"] = ("no se exporta: %s y ArcMap está abierto, y con marcos OLE el "
+                                     "arcpy de fuera se queda colgado al cargarlo. "
+                                     "Repite con ArcMap cerrado." % cuantos)
                     resumen["fallidos"] += 1
                     resultados.append(fila)
                     continue
@@ -3954,6 +4109,36 @@ OPERACIONES_LOTE = (
 _ADDIN_ID = "{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}"
 
 
+def _documentos_dir():
+    """La carpeta Documentos REAL del usuario (SHGetKnownFolderPath), que es de donde ArcMap
+    lee los add-ins. Con Documentos redirigido (OneDrive, directiva de empresa) no es
+    %USERPROFILE%\\Documents, y el servidor no encontraba arcmap-mcp-disco.exe (P-03,
+    revisión 2026-12-09). Fuera de Windows, o si la llamada falla, la ruta clásica."""
+    clasica = os.path.join(os.environ.get("USERPROFILE", ""), "Documents")
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import uuid
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")  # FOLDERID_Documents
+        guid = _GUID(u.fields[0], u.fields[1], u.fields[2],
+                     (ctypes.c_ubyte * 8).from_buffer_copy(u.bytes[8:]))
+        ruta = ctypes.c_wchar_p()
+        shell32 = ctypes.windll.shell32
+        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(ruta)) != 0:
+            return clasica
+        try:
+            return ruta.value or clasica
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(ruta)
+    except Exception:
+        return clasica
+
+
 def _disco_exe():
     """Ruta de arcmap-mcp-disco.exe, o None. Por orden: ARCMAP_DISCO_EXE; el que trae el
     .esriaddin instalado (extraído a %LOCALAPPDATA%\\arcmap-mcp\\disco\\<firma>, porque quien
@@ -3963,7 +4148,7 @@ def _disco_exe():
     forzado = os.environ.get("ARCMAP_DISCO_EXE")
     if forzado and os.path.isfile(forzado):
         return forzado
-    base = os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "ArcGIS", "AddIns")
+    base = os.path.join(_documentos_dir(), "ArcGIS", "AddIns")
     paquetes = []
     try:
         for version in sorted(os.listdir(base), reverse=True):
@@ -3991,12 +4176,28 @@ def _disco_exe():
                         with z.open(n) as src, open(destino + ".tmp", "wb") as dst:
                             dst.write(src.read())
                         os.replace(destino + ".tmp", destino)
+            _podar_cache_disco(cache)
             return exe
         except (OSError, zipfile.BadZipFile):
             continue
     repo = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addin",
                         "ArcmapMcp.Disco", "bin", "Release", "arcmap-mcp-disco.exe")
     return repo if os.path.isfile(repo) else None
+
+
+def _podar_cache_disco(actual):
+    """Al extraer el .exe de una versión nueva, borra los de las anteriores: una carpeta por
+    cada .esriaddin que hubo, sin poda (13 carpetas en un equipo de desarrollo, P-04 de la revisión del
+    2026-12-09). Lo que esté en uso (un lote en marcha) se deja para la próxima."""
+    import shutil
+    padre = os.path.dirname(actual)
+    try:
+        hermanas = [os.path.join(padre, n) for n in os.listdir(padre)]
+    except OSError:
+        return
+    for carpeta in hermanas:
+        if os.path.normcase(carpeta) != os.path.normcase(actual) and os.path.isdir(carpeta):
+            shutil.rmtree(carpeta, ignore_errors=True)
 
 
 def _mxd_abierto_en_arcmap():
@@ -4017,6 +4218,26 @@ def _mxd_abierto_en_arcmap():
     except (OSError, subprocess.SubprocessError):
         pass
     return abierto, titulos
+
+
+def _es_documento_abierto(ruta, abierto, titulos):
+    """¿`ruta` es un documento abierto en algún ArcMap?
+
+    El del puente se compara como FICHERO (samefile), no como texto: el mismo .mxd pedido por
+    UNC, por unidad mapeada o con nombre 8.3 pasaba. Y los títulos de ventana se miran
+    SIEMPRE: antes solo sin puente, así que un segundo ArcMap sin puente con ese documento
+    abierto no frenaba nada (C-05, revisión 2026-12-09). Por título se compara el nombre: con
+    otro documento del mismo nombre abierto, frena también (mejor eso que pisar uno abierto).
+    """
+    if abierto:
+        try:
+            if os.path.samefile(ruta, abierto):
+                return True
+        except OSError:
+            if os.path.normcase(os.path.realpath(ruta)) == os.path.normcase(os.path.realpath(abierto)):
+                return True
+    nombre = os.path.basename(ruta).lower()
+    return any(t.lower().startswith(nombre) or t.lower().startswith(nombre[:-4] + " ") for t in titulos)
 
 
 @mcp.tool()
@@ -4064,7 +4285,8 @@ def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
       aceptan además `data_frame` para tocar otro (el localizador) sin cambiar el activo.
     - **Todo o nada por documento**: si falla una operación, ese .mxd no se guarda (y se dice
       cuál falló); los demás siguen.
-    - `bak` (True): copia `<plano>.mxd.bak` antes de guardar.
+    - `bak` (True): copia `<plano>.mxd.bak` antes de guardar. Si ya hay uno (de una pasada
+      anterior), no se pisa: la nueva copia va a `<plano>.mxd.<fecha-hora>.bak`.
     - Se guarda conservando el ajuste de rutas relativas del documento y **se verifica
       reabriendo**: las mismas lecturas (TOC, leyendas y lo tocado de cada capa) antes de
       guardar y al reabrir. `verificado: false` y `diferencias` si algo no sobrevivió.
@@ -4086,6 +4308,12 @@ def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
     import shutil
     import tempfile
     import time
+    # Con 0, _ejecutar_vigilando mataba cada proceso al arrancar y todo salía «TIMEOUT tras
+    # 0 s» (C-12, revisión 2026-12-09); export_mxd_lote y audit_folder ya lo validaban.
+    error_timeout = _timeout_valido(timeout_por_documento)
+    if error_timeout:
+        return error_timeout
+    timeout_por_documento = int(timeout_por_documento)
     if operaciones_por_mxd is not None and not isinstance(operaciones_por_mxd, dict):
         return {"ok": False, "error": "'operaciones_por_mxd' es un diccionario {ruta del .mxd: [operaciones]}."}
     if variables_por_mxd is not None and not isinstance(variables_por_mxd, dict):
@@ -4183,16 +4411,22 @@ def edit_mxd_lote(mxds: list = None, operaciones: list = None, bak: bool = True,
                 fila["error"] = "no existe o no es un .mxd"
                 resumen["fallidos"] += 1
                 continue
-            n_ole, _err = _mxd_marcos_ole(origen or ruta)
+            n_ole, err_ole = _mxd_marcos_ole(origen or ruta)
+            if n_ole is None:
+                # Sin poder contarlos no se sabe si los tiene, y guardar uno que los tenga lo
+                # corrompe: se falla cerrado (N-09, revisión 2026-12-09). Antes, None era «cero».
+                fila["error"] = ("no se toca: no se pudieron contar sus marcos OLE (%s), y guardarlo desde fuera de"
+                                 " ArcMap los corrompería si los tiene. Para este plano: open_mxd + las herramientas"
+                                 " + save_mxd." % err_ole)
+                resumen["fallidos"] += 1
+                continue
             if n_ole:
                 fila["marcos_ole"] = n_ole
                 fila["error"] = ("no se toca: tiene %d marco(s) OLE, y guardarlo desde fuera de ArcMap lo corrompe."
                                  " Para este plano: open_mxd + las herramientas + save_mxd." % n_ole)
                 resumen["fallidos"] += 1
                 continue
-            nombre = os.path.basename(ruta).lower()
-            if os.path.normcase(ruta) == abierto or (abierto is None and any(
-                    t.lower().startswith(nombre) or t.lower().startswith(nombre[:-4] + " ") for t in titulos)):
+            if _es_documento_abierto(ruta, abierto, titulos):
                 fila["error"] = ("no se toca: es el documento abierto en ArcMap, y el siguiente save_mxd pisaría lo"
                                  " hecho. Usa las herramientas vivas sobre él, o ciérralo antes.")
                 resumen["fallidos"] += 1
@@ -4236,6 +4470,16 @@ _VARIABLE_LOTE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 def _clave_mxd(ruta):
     return os.path.normcase(os.path.abspath(os.path.expandvars(str(ruta))))
+
+
+def _parametros_de_tool(tool):
+    """Los parámetros que admite una herramienta, sacados de su firma: la misma lista que
+    valida la llamada en vivo, sin copiarla a mano para el lote."""
+    import inspect
+    funcion = globals().get(tool)
+    if funcion is None:
+        return None
+    return set(inspect.signature(funcion).parameters)
 
 
 def _planes_lote(mxds, comunes, por_mxd, variables, sin_ops_vale=frozenset()):
@@ -4289,6 +4533,16 @@ def _planes_lote(mxds, comunes, por_mxd, variables, sin_ops_vale=frozenset()):
                 raise ValueError("operaciones[%d] de %s: %r no es una operación del lote. Admitidas: %s."
                                  % (i, mxd, op.get("tool") if isinstance(op, dict) else op,
                                     ", ".join(OPERACIONES_LOTE)))
+            # Una clave mal escrita («tamanio») daba ok, guardaba y `verificado: true` sin
+            # cambiar nada: un lote de cien planos «hecho» que no hizo nada (C-04, revisión
+            # 2026-12-09). En vivo lo rechaza la propia tool.
+            validas = _parametros_de_tool(op["tool"])
+            if validas is not None:
+                desconocidas = sorted(k for k in op if k != "tool" and k not in validas)
+                if desconocidas:
+                    raise ValueError("operaciones[%d] de %s (%s): %s no es un parámetro de la herramienta. "
+                                     "Admite: %s." % (i, mxd, op["tool"], ", ".join(desconocidas),
+                                                      ", ".join(sorted(validas))))
         faltan = set()
         ops = sustituir(ops, vars_.get(clave, {}), mxd, faltan)
         if faltan:
@@ -4656,6 +4910,10 @@ def compare_mxd(mxd: str, referencia: str, ambitos: list = None,
     Devuelve `iguales`, `num_diferencias` y `diferencias` por ámbito, cada cambio como
     `[plano, referencia]`. La lectura completa de los dos va a `detalle_completo`.
     """
+    error_timeout = _timeout_valido(timeout_por_documento)
+    if error_timeout:
+        return error_timeout
+    timeout_por_documento = int(timeout_por_documento)
     ambitos = list(ambitos) if ambitos else list(_AMBITOS_COMPARAR)
     malos = [a for a in ambitos if a not in _AMBITOS_COMPARAR]
     if malos:
@@ -4730,6 +4988,58 @@ def _argumentos_estrictos(servidor):
 
 
 _argumentos_estrictos(mcp)
+
+
+# --------------------------------------------------------------------------- #
+# Herramientas en hilos.
+#
+# Las herramientas son `def` síncronas y FastMCP las ejecutaba DENTRO del bucle de
+# eventos: mientras una tardaba (un export que espera hasta 120 s al dibujado, un
+# execute_arcpy de minutos), ese servidor no atendía ni `ping`, ni el ping del
+# protocolo, ni una cancelación (N-02b, revisión 2026-12-09: medido por stdio, `ping`
+# esperando detrás de un `refresh`). Ahora cada llamada va a un hilo.
+#
+# La FILA hacia el puente se conserva: dos herramientas pedidas a la vez siguen
+# esperando su turno en el servidor, como antes, en vez de recibir `busy` del add-in.
+# Solo `ping` se salta la fila, que es para lo que existe.
+# --------------------------------------------------------------------------- #
+
+import functools  # noqa: E402
+import threading  # noqa: E402
+
+_FILA_PUENTE = threading.Lock()
+_FUERA_DE_LA_FILA = frozenset({"ping"})
+
+
+def _tools_en_hilos(servidor):
+    """Envuelve cada herramienta síncrona en una corrutina que la ejecuta en un hilo.
+
+    Toca atributos internos de FastMCP (`Tool.fn`, `Tool.is_async`), como
+    `_argumentos_estrictos`: `test_client_protocol` comprueba que sigue funcionando.
+    """
+    import anyio
+
+    for tool in servidor._tool_manager.list_tools():
+        if tool.is_async:
+            continue
+        original = tool.fn
+        en_fila = tool.name not in _FUERA_DE_LA_FILA
+
+        def llamar(__original=original, __en_fila=en_fila, **argumentos):
+            if not __en_fila:
+                return __original(**argumentos)
+            with _FILA_PUENTE:
+                return __original(**argumentos)
+
+        async def en_hilo(__llamar=llamar, **argumentos):
+            return await anyio.to_thread.run_sync(functools.partial(__llamar, **argumentos))
+
+        functools.update_wrapper(en_hilo, original)
+        tool.fn = en_hilo
+        tool.is_async = True
+
+
+_tools_en_hilos(mcp)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ runner arcpy out-of-process) y servidor FastMCP en Python 3— está validada en
 en ArcMap 10.5, con **80 herramientas** que incluyen el análisis ambiental (índices
 espectrales, hidrología, curvas, perfiles 3D y ruta de mínimo coste) y series de planos
 reales de decenas de páginas. La regresión en sesión viva cubre **58** de ellas con
-539 comprobaciones; el resto se ha ejercitado a mano, no automáticamente, y ahí es donde
+585 comprobaciones; el resto se ha ejercitado a mano, no automáticamente, y ahí es donde
 toca seguir ampliando cobertura.
 
 El servidor es registrable en cinco clientes IA (Claude Code, Claude Desktop, Gemini
@@ -22,7 +22,8 @@ CLI, Antigravity, OpenCode).
   tools `lidar_*` cuando un flujo concreto lo justifique.
 - **Cobertura de pruebas**: ampliar la batería conforme se añadan herramientas;
   validar el acceso a ArcMap en otra máquina (vía túnel SSH/Tailscale al loopback).
-- **Documentación**: capturas del add-in.
+- **Documentación**: rehacer las capturas del add-in. Las del README son de versiones
+  anteriores: la ficha «Acerca de» de la 2.14.0 (60 herramientas) y el Estado de la 2.16.0.
 
 Ya hechas (estaban aquí y conviene no volver a proponerlas): el **arranque
 automático** del puente (desplegable *Autoarranque* de la barra, preferencia por

@@ -446,9 +446,9 @@ namespace ArcmapMcp.AddIn.Handlers
                 IFeatureLayerDefinition dq = lyr as IFeatureLayerDefinition;
                 string q = dq != null ? dq.DefinitionExpression : null;
                 if (!string.IsNullOrEmpty(q))
-                    foreach (Match m in Regex.Matches(q, "\"([^\"]+)\""))
-                        if (flVieja.FeatureClass.FindField(m.Groups[1].Value) < 0)
-                            avisos.Add("La definition query usa el campo '" + m.Groups[1].Value + "', que el dataset nuevo no tiene.");
+                    foreach (string campo in CamposDeConsulta(q))
+                        if (flVieja.FeatureClass.FindField(campo) < 0)
+                            avisos.Add("La definition query usa el campo '" + campo + "', que el dataset nuevo no tiene.");
             }
 
             bool rotoDespues = EstaRota(lyr);
@@ -466,6 +466,37 @@ namespace ArcmapMcp.AddIn.Handlers
             if (avisos.Count > 0)
                 r["avisos"] = avisos;
             return Protocol.Result(r);
+        }
+
+        private static readonly HashSet<string> PalabrasSql = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "AND", "OR", "NOT", "IN", "IS", "NULL", "LIKE", "BETWEEN", "ESCAPE", "TRUE", "FALSE",
+            "DATE", "TIMESTAMP", "INTERVAL", "CURRENT_DATE", "CURRENT_TIMESTAMP", "EXISTS", "SELECT",
+            "FROM", "WHERE", "AS", "CASE", "WHEN", "THEN", "ELSE", "END", "ALL", "ANY", "SOME"
+        };
+
+        /// <summary>
+        /// Los campos que nombra una definition query: entre comillas dobles ("CAMPO"), entre
+        /// corchetes ([CAMPO], personal gdb) o sin nada (CAMPO = 3, lo normal en shapefile y
+        /// file gdb). Antes solo se miraban los de comillas dobles y una query sin comillas
+        /// sobre un campo que el dataset nuevo no tiene pasaba sin aviso (H-13, revisión
+        /// 2026-12-09). Fuera los literales de texto, los números, las palabras de SQL y lo que
+        /// va seguido de «(» (funciones).
+        /// </summary>
+        internal static List<string> CamposDeConsulta(string q)
+        {
+            var campos = new List<string>();
+            string sinTextos = Regex.Replace(q, "'(?:[^']|'')*'", " ");
+            foreach (Match m in Regex.Matches(sinTextos,
+                "\"(?<c>[^\"]+)\"|\\[(?<c>[^\\]]+)\\]|(?<![\\w.])(?<b>[A-Za-z_\\p{L}][\\w\\p{L}]*)(?![\\w\\p{L}.])(?!\\s*\\()"))
+            {
+                string c = m.Groups["c"].Success ? m.Groups["c"].Value : m.Groups["b"].Value;
+                if (!m.Groups["c"].Success && PalabrasSql.Contains(c))
+                    continue;
+                if (!campos.Contains(c))
+                    campos.Add(c);
+            }
+            return campos;
         }
 
         /// <summary>

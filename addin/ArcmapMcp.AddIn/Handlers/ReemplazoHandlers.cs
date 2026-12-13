@@ -96,17 +96,39 @@ namespace ArcmapMcp.AddIn.Handlers
             }
 
             IMap map = doc.FocusMap;
+            var omitidos = new JArray();
+            bool capasRenombradas = false;
             foreach (MapHandlers.CapaEnMapa c in MapHandlers.CapasConRuta(map))
             {
                 if (ambitos.Contains("capas"))
                 {
                     string antes = c.Capa.Name ?? "";
                     string ahora = aplicar(antes);
+                    // Las mismas reglas que rename_layer (H-10, revisión 2026-12-09): un nombre
+                    // con separador de ruta o con prefijo de selector deja la capa inalcanzable.
+                    // Se omite esa capa y se dice, en vez de abortar con medio documento cambiado.
+                    string motivo = null;
                     if (ahora != antes)
+                    {
+                        if (ahora.IndexOfAny(new[] { '/', '\\', '#' }) >= 0)
+                            motivo = "el nombre nuevo lleva '/', '\\' o '#', los separadores de ruta de las tools";
+                        else
+                        {
+                            try { MapHandlers.ComprobarSinPrefijo(ahora); }
+                            catch (ArgumentException) { motivo = "el nombre nuevo empieza por 'visible:' o 'fuente:'"; }
+                        }
+                    }
+                    if (motivo != null)
+                        omitidos.Add(new JObject { ["ambito"] = "capas", ["donde"] = c.Ruta, ["antes"] = antes,
+                                                   ["ahora"] = ahora, ["motivo"] = motivo });
+                    else if (ahora != antes)
                     {
                         anotar("capas", c.Ruta, antes, ahora);
                         if (!simular)
+                        {
                             c.Capa.Name = ahora;
+                            capasRenombradas = true;
+                        }
                     }
                 }
                 if (ambitos.Contains("clases") || ambitos.Contains("encabezados"))
@@ -114,9 +136,14 @@ namespace ArcmapMcp.AddIn.Handlers
                                        aplicar, simular, anotar);
             }
 
+            int leyendas = 0;
             if (!simular && hechos.Count > 0)
             {
                 MapHandlers.NotificarCambioContenido(map, doc);
+                // Como rename_layer: sin refrescar las leyendas, el export inmediato sale con
+                // el nombre viejo, sobre todo en modo disco (H-10).
+                if (capasRenombradas)
+                    leyendas = LayoutHandlers.RefrescarLeyendas(doc, map);
                 doc.RefrescarGraficosLayout();
                 doc.Refrescar();
             }
@@ -124,13 +151,21 @@ namespace ArcmapMcp.AddIn.Handlers
             foreach (string a in new[] { "textos", "capas", "clases", "encabezados" })
                 if (ambitos.Contains(a))
                     porAmbito[a] = hechos.Count(h => (string)h["ambito"] == a);
-            return Protocol.Result(new JObject
+            var respuesta = new JObject
             {
                 ["simulado"] = simular,
                 ["cambiados"] = hechos.Count,
                 ["por_ambito"] = porAmbito,
                 ["cambios"] = hechos
-            });
+            };
+            if (capasRenombradas)
+                respuesta["leyendas_refrescadas"] = leyendas;
+            if (omitidos.Count > 0)
+            {
+                respuesta["omitidos"] = omitidos;
+                respuesta["aviso"] = omitidos.Count + " cambio(s) omitido(s): ver 'omitidos'.";
+            }
+            return Protocol.Result(respuesta);
         }
 
         private static string FueraDeEtiquetas(string texto, Func<string, string> aplicar)
@@ -156,7 +191,11 @@ namespace ArcmapMcp.AddIn.Handlers
                 int i = 0;
                 while (!m.Groups["r" + i].Success)
                     i++;
-                return conservar ? ConMayusculasDe(m.Value, poner[i]) : poner[i];
+                // Si el cambio es SOLO de mayúsculas ({"KM": "km"}), conservar las del original
+                // lo anularía y daba 0 cambios sin aviso (H-09): se pone tal cual se pidió.
+                if (!conservar || string.Equals(m.Value, poner[i], StringComparison.OrdinalIgnoreCase))
+                    return poner[i];
+                return ConMayusculasDe(m.Value, poner[i]);
             });
         }
 

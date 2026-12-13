@@ -25,6 +25,9 @@ namespace ArcmapMcp.AddIn.Handlers
         public static JObject Run(JObject parameters)
         {
             string modo = ((string)parameters["modo"] ?? "vista").ToLowerInvariant();
+            // Un modo desconocido se trataba como «vista» sin decir nada (C-12).
+            if (modo != "vista" && modo != "layout")
+                throw new ArgumentException("'modo' es 'vista' o 'layout'. Recibido: " + modo);
             // Con `(int)parameters["dpi"]` un JSON null reventaba con una
             // InvalidCastException cruda. El techo es más bajo que en los export a
             // propósito: esta imagen vuelve en base64 dentro de la respuesta JSON, y

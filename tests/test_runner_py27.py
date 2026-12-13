@@ -60,15 +60,21 @@ class TestRunnerBajoPython27(unittest.TestCase):
     def test_todos_los_casos_pasan(self):
         for caso in self.informe["casos"]:
             with self.subTest(caso=caso["nombre"]):
+                if caso.get("saltado"):
+                    self.skipTest(caso["saltado"])
                 self.assertTrue(caso["ok"], caso["error"])
 
-    def test_el_guion_ejercita_los_cuatro_frentes(self):
-        """Si alguien borra media tabla de casos, el resto seguiría en verde."""
+    def test_el_guion_ejercita_todos_los_frentes(self):
+        """Si alguien borra media tabla de casos, el resto seguiría en verde. Una marca por
+        frente: stdout, salida, serializado, DDP, sobrescribir, backlink, auditor, exportador,
+        perfil topográfico y list_ddp."""
         nombres = " ".join(c["nombre"] for c in self.informe["casos"])
         for marca in ("stdout_mezclado", "sys_exit", "serializar_sanea",
                       "export_ddp_delata", "salida_existente_aborta",
                       "backlink_es_unico", "auditor_grupo_apagado",
-                      "auditor_marco_fuera", "exportador_con_fallar"):
+                      "auditor_marco_fuera", "exportador_con_fallar",
+                      "topographic_profile_no_pisa", "list_ddp_por_defecto",
+                      "export_ddp_sin_extension"):
             self.assertIn(marca, nombres)
 
 

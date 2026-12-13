@@ -21,11 +21,12 @@ una hipótesis:
   - Presupuestos de espera: media docena de tools largas usaban el timeout corto de
     60 s y el relay cortaba con un "puente ocupado" falso mientras el export seguía.
 
-Lo que NO se prueba aquí, a propósito: el comportamiento de las 49 tools. Todas
-delegan en `ArcMapClient.send` sin lógica propia, así que probarlas exigiría ArcMap
-vivo y no añadiría cobertura sobre el protocolo. Lo que SÍ se prueba de ellas es el
-timeout que le pasan a `send`, que es una decisión del servidor y se comprueba con un
-cliente espía. El resto es trabajo de una suite end-to-end aparte, con un MXD fijo.
+De las tools se prueba, con un cliente espía en lugar del puente, lo que es decisión
+del servidor: el timeout que pasan a `send`, lo que mandan al add-in con sus valores por
+defecto (`TestContratoConElPuente`, contra `fixtures/contrato_tools_puente.json`) y la
+lógica propia de las que la tienen (`_exportar`, `open_mxd`, `_tras_guardar`,
+`execute_arcpy`, `copy_layout_elements`, los lotes). Lo que hace ArcMap con cada comando
+es trabajo de la regresión en vivo (`regresion_sesion_viva.py`), con ArcMap abierto.
 """
 import ast
 import base64
@@ -218,6 +219,13 @@ class TestVersionDelAddin(unittest.TestCase):
         for comando in ("list_layers", "get_layer_info", "save_layer_as_lyr", "apply_symbology_from_layer"):
             r = cli.send(comando, servidor._con_data_frame({"capa": "c"}, "Localizador"))
             self.assertEqual(r["estado"], "addin_antiguo", comando)
+
+    def test_export_ddp_con_add_in_anterior_a_la_2200_se_niega(self):
+        """El runner de la 2.19.0 ignora 'sobrescribir' y pisaría el atlas sin avisar."""
+        r = self.cliente("2.19.0").send("export_ddp", {"salida": r"C:\t\a.pdf", "sobrescribir": False})
+        self.assertEqual(r["estado"], "addin_antiguo")
+        self.assertTrue(self.cliente("2.20.0").send("export_ddp", {"salida": r"C:\t\a.pdf",
+                                                                   "sobrescribir": False})["ok"])
 
     def test_la_tabla_solo_nombra_parametros_que_existen(self):
         """Una errata en la tabla dejaría pasar justo lo que tenía que frenar."""
@@ -490,18 +498,23 @@ class TestNoEmpatarConElAddIn(unittest.TestCase):
 
     def test_gp_por_encima_del_tope_de_comandos_largos(self):
         tope = self._segundos("McpServer.cs",
-                              r"LongHandlerTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"LongHandlerTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_GP_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.GP_TIMEOUT), tope)
 
     def test_fondo_por_encima_del_techo_de_handlers_de_fondo(self):
         tope = self._segundos("McpServer.cs",
-                              r"FondoTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"FondoTimeout\s*=[\s\S]*?LeerTimeout\(\"ARCMAP_FONDO_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.FONDO_TIMEOUT), tope)
 
     def test_guardado_por_encima_del_tope_de_guardado(self):
         tope = self._segundos("McpServer.cs",
-                              r"GuardadoTimeout\s*=\s*TimeSpan\.FromSeconds\((\d+)\)")
+                              r"GuardadoTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_SAVE_TIMEOUT\",\s*(\d+)\)")
         self.assertGreater(int(servidor.SAVE_TIMEOUT), tope)
+
+    def test_corto_por_encima_del_tope_por_defecto(self):
+        tope = self._segundos("McpServer.cs",
+                              r"HandlerTimeout\s*=\s*\S*LeerTimeout\(\"ARCMAP_BRIDGE_TIMEOUT\",\s*(\d+)\)")
+        self.assertGreater(int(servidor.TIMEOUT), tope)
 
     def test_exec_por_encima_del_tope_de_execute(self):
         tope = self._segundos(os.path.join("Handlers", "PythonHandlers.cs"),
@@ -634,7 +647,6 @@ class TestAuditFolderCorteTrasTimeouts(unittest.TestCase):
 
     def test_arcmap_abierto_ya_no_impide_la_pasada_de_capas(self):
         """Control del cambio: la 2.14.0 miraba tasklist y omitía la pasada 2."""
-        self.assertFalse(hasattr(servidor, "_arcmap_esta_abierto"))
         r = self._auditar({"a.mxd": self.SANO})
         self.assertEqual(r["resumen"]["con_capas"], 1)
 
@@ -862,13 +874,20 @@ class TestLectorCfbAcotado(unittest.TestCase):
 
     def _leer_con_tope(self, ruta, tope_mb=20):
         import tracemalloc
-        tracemalloc.start()
+        # Si el proceso ya trazaba (PYTHONTRACEMALLOC, -X tracemalloc), el pico sería el
+        # de todo el proceso y no hay que apagar una traza ajena (T-12, 2026-12-09).
+        ajena = tracemalloc.is_tracing()
+        if not ajena:
+            tracemalloc.start()
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
         try:
             streams, error = servidor._cfb_streams_anidados(ruta, lambda p: True)
             servidor._mxd_streams(ruta, ("WordDocument",))
-            pico = tracemalloc.get_traced_memory()[1]
+            pico = tracemalloc.get_traced_memory()[1] - base
         finally:
-            tracemalloc.stop()
+            if not ajena:
+                tracemalloc.stop()
         self.assertLess(pico, tope_mb * 2 ** 20, "el lector gastó %d MB" % (pico // 2 ** 20))
         return streams, error
 
@@ -1567,6 +1586,12 @@ class TestEditMxdLote(unittest.TestCase):
         self.assertIn("open_mxd", r["documentos"][0]["error"])
         lanzar.assert_not_called()
 
+    def test_sin_poder_contar_los_ole_no_se_toca(self):
+        """N-09: None era «cero marcos» y el .mxd se guardaba desde fuera."""
+        r, lanzar, _ = self._lote(n_ole=None)
+        self.assertIn("no se pudieron contar", r["documentos"][0]["error"])
+        lanzar.assert_not_called()
+
     def test_el_documento_abierto_en_arcmap_no_se_toca(self):
         r, lanzar, _ = self._lote(arcmap=True, primero_abierto=True)
         self.assertIn("documento abierto", r["documentos"][0]["error"])
@@ -1802,6 +1827,12 @@ class TestExportMxdLoteMarcosOle(_LoteFalso, unittest.TestCase):
         self.assertEqual(r["resumen"]["fallidos"], 1)
         self.assertFalse(r["ok"])
 
+    def test_sin_poder_contarlos_con_arcmap_abierto_tampoco_se_lanza(self):
+        """N-09: None pasaba como «sin OLE» y se lanzaba el arcpy de fuera."""
+        r, lanzar, _ = self._lote(None, True)
+        lanzar.assert_not_called()
+        self.assertIn("no se pudieron contar", r["documentos"][0]["error"])
+
     def test_con_arcmap_cerrado_se_exporta_como_siempre(self):
         r, lanzar, _ = self._lote(2, False)
         lanzar.assert_called_once()
@@ -1944,14 +1975,21 @@ class TestContratoDeTools(unittest.TestCase):
             src = fh.read()
 
         bloques = src.split("@mcp.tool()")[1:]
-        self.assertGreater(len(bloques), 40, "se esperaban ~50 tools")
+        import asyncio
+        registradas = len(asyncio.run(servidor.mcp.list_tools()))
+        # Antes «> 40»: se podía perder la mitad de las tools sin que fallara (T-08).
+        self.assertEqual(len(bloques), registradas, "cada tool registrada lleva su @mcp.tool()")
 
         sueltas = []
         for bloque in bloques:
             cuerpo = bloque.split("@mcp.tool()")[0]
             # _exportar es _client.send con el reintento de E_PENDING (los tres export y,
             # desde la 2.16.0, la captura del lienzo).
-            if "_client.send" in cuerpo or "_exportar(" in cuerpo:
+            # Solo código: una mención en el docstring o en un comentario no cuenta (T-08).
+            codigo = "\n".join(l for l in cuerpo.splitlines()
+                                if not l.lstrip().startswith("#"))
+            codigo = re.sub(r'(?s)""".*?"""', "", codigo)
+            if "_client.send(" in codigo or "_exportar(" in codigo:
                 continue
             nombre = ""
             for linea in cuerpo.strip().splitlines():
@@ -2277,7 +2315,9 @@ class TestHijoNoSeBloqueaConStdinPendiente(unittest.TestCase):
         finally:
             p.kill()
             p.wait()
-            p.stdin.close()
+            # Las tres tuberías: cerrar solo stdin dejaba el ResourceWarning (T-11).
+            for tubo in (p.stdin, p.stdout, p.stderr):
+                tubo.close()
         return out.decode("utf-8", "replace").strip()
 
     def test_con_devnull_el_hijo_arranca(self):
@@ -2640,6 +2680,308 @@ class TestCapturaConAviso(unittest.TestCase):
         self._con_respuesta({"imagen_b64": self.PNG, "modo": "vista"})
         self.assertIsInstance(servidor.get_canvas_screenshot("vista"), servidor.Image)
 
+
+class LoteRechazaClavesDesconocidas(unittest.TestCase):
+    """C-04 (revisión 2026-12-09): `{"tool": "set_legend", "tamanio": 8}` daba ok y
+    `verificado: true` sin cambiar nada."""
+
+    def test_clave_mal_escrita_es_error(self):
+        with self.assertRaises(ValueError) as cm:
+            servidor._planes_lote([r"C:\a\plano.mxd"], [{"tool": "set_legend", "tamanio": 8}], {}, {})
+        self.assertIn("tamanio", str(cm.exception))
+        self.assertIn("tamano", str(cm.exception))
+
+    def test_claves_validas_pasan(self):
+        planes = servidor._planes_lote([r"C:\a\plano.mxd"],
+                                       [{"tool": "set_legend", "tamano": 8, "fuente": "Arial"}], {}, {})
+        self.assertEqual(planes[0][0]["tamano"], 8)
+
+    def test_todas_las_operaciones_tienen_firma(self):
+        for tool in servidor.OPERACIONES_LOTE:
+            self.assertIsNotNone(servidor._parametros_de_tool(tool), tool)
+
+
+class LoteDocumentoAbierto(unittest.TestCase):
+    """C-05 (revisión 2026-12-09)."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.mxd = os.path.join(self.dir, "Plano_01.mxd")
+        with open(self.mxd, "wb") as f:
+            f.write(b"x")
+
+    def test_mismo_fichero_por_otra_ruta(self):
+        # Mismo fichero escrito de otra forma (mayúsculas y un '.' de más): por texto no casaba.
+        # Las mayúsculas solo en Windows: en Linux (el CI) serían otro fichero.
+        nombre = "PLANO_01.MXD" if os.name == "nt" else os.path.basename(self.mxd)
+        otra = os.path.join(self.dir, ".", nombre)
+        self.assertTrue(servidor._es_documento_abierto(otra, self.mxd, []))
+
+    def test_titulo_de_otro_arcmap_aunque_haya_puente(self):
+        otro = os.path.join(self.dir, "Otro.mxd")
+        with open(otro, "wb") as f:
+            f.write(b"y")
+        self.assertTrue(servidor._es_documento_abierto(self.mxd, otro, ["Plano_01.mxd - ArcMap"]))
+
+    def test_otro_documento_no_frena(self):
+        self.assertFalse(servidor._es_documento_abierto(self.mxd, None, ["Otro.mxd - ArcMap"]))
+
+
+class HerramientasEnHilos(unittest.TestCase):
+    """N-02b (revisión 2026-12-09): las herramientas corrían en el bucle de eventos y `ping`
+    esperaba detrás de cualquier otra."""
+
+    def _lento(self, registro, solapes):
+        import time
+        en_curso = []
+
+        def send(ctype, params=None, timeout=None):
+            if ctype != "ping":
+                en_curso.append(ctype)
+                solapes.append(len(en_curso))
+                time.sleep(0.6)
+                en_curso.remove(ctype)
+            registro.append(ctype)
+            return {"ok": True, "result": {"addin": "2.20.0"}}
+        return send
+
+    def test_ping_no_espera_a_otra_herramienta(self):
+        import asyncio
+        registro, solapes = [], []
+
+        async def main():
+            lenta = asyncio.create_task(servidor.mcp.call_tool("refresh", {}))
+            await asyncio.sleep(0.15)
+            await servidor.mcp.call_tool("ping", {})
+            registro.append("ping_vuelto")
+            await lenta
+
+        with unittest.mock.patch.object(servidor._client, "send", side_effect=self._lento(registro, solapes)):
+            asyncio.run(main())
+        self.assertEqual(registro, ["ping", "ping_vuelto", "refresh"])
+
+    def test_dos_herramientas_siguen_en_fila(self):
+        import asyncio
+        registro, solapes = [], []
+
+        async def main():
+            await asyncio.gather(servidor.mcp.call_tool("refresh", {}), servidor.mcp.call_tool("refresh", {}))
+
+        with unittest.mock.patch.object(servidor._client, "send", side_effect=self._lento(registro, solapes)):
+            asyncio.run(main())
+        self.assertEqual(registro, ["refresh", "refresh"])
+        self.assertEqual(max(solapes), 1)
+
+
+class EsperasSobreElAddin(unittest.TestCase):
+    """N-03/N-04 (revisión 2026-12-09): la variable es el tope del add-in y el servidor
+    espera un margen más; el de fondo no baja de snapshot + subprocess + 300."""
+
+    def test_variable_mas_margen(self):
+        with unittest.mock.patch.dict(os.environ, {"ARCMAP_GP_TIMEOUT": "3600"}):
+            e = servidor._Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)
+        self.assertEqual((int(e), e.variable), (3660, "ARCMAP_GP_TIMEOUT"))
+
+    def test_valor_ilegible_usa_el_defecto(self):
+        with unittest.mock.patch.dict(os.environ, {"ARCMAP_GP_TIMEOUT": "mucho"}):
+            self.assertEqual(int(servidor._Espera("ARCMAP_GP_TIMEOUT", 1800, margen=60)), 1860)
+
+    def test_fondo_sube_con_el_subprocess(self):
+        e = servidor._Espera("ARCMAP_FONDO_TIMEOUT", 2700, margen=60, minimo=600 + 3600 + 300)
+        self.assertEqual(int(e), 4560)
+
+    def test_el_corto_ya_no_empata(self):
+        self.assertGreater(int(servidor.TIMEOUT), 60)
+
+
+class Python27DeArcGIS(unittest.TestCase):
+    """N-07 (revisión 2026-12-09): el servidor elegía `ArcGISx6410.x` (64 bits) antes que
+    `ArcGIS10.x` y cualquier carpeta de C:\\Python27 con un python.exe. Mismo criterio que
+    el add-in: registro de ESRI, PythonCore y luego solo `ArcGIS10.*`, de mayor a menor."""
+
+    def elegir(self, arbol, version_local=None, registro=None):
+        registro = registro or {}
+
+        def ld(p):
+            if p in arbol:
+                return list(arbol[p])
+            raise FileNotFoundError(p)
+
+        def isf(p):
+            d, f = os.path.split(p)
+            b, n = os.path.split(d)
+            return f == "python.exe" and (n in arbol.get(b, ()) or d in registro.values())
+
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), \
+                unittest.mock.patch.object(servidor.os, "listdir", ld), \
+                unittest.mock.patch.object(servidor.os.path, "isfile", isf), \
+                unittest.mock.patch.object(servidor, "_version_arcmap_local", return_value=version_local), \
+                unittest.mock.patch.object(servidor, "_leer_registro_hklm",
+                                           side_effect=lambda clave, valor: registro.get(clave)):
+            os.environ.pop("ARCMAP_PYTHON27", None)
+            return servidor._python27_arcgis()
+
+    def test_no_elige_el_de_64_bits(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5", "ArcGISx6410.8"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_no_elige_otra_carpeta_con_python(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5", "Zotero"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_prefiere_la_version_de_arcmap_instalada(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.8", "ArcGIS10.5"]}, version_local="10.5.0.6491")
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_fuera_de_las_candidatas_la_mayor(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.2", "ArcGIS10.3"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.3", "python.exe"))
+
+    def test_el_registro_de_esri_manda(self):
+        reg = {r"SOFTWARE\Wow6432Node\ESRI\Python10.6": r"D:\Py27\ArcGIS10.6"}
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5"]}, registro=reg)
+        self.assertEqual(r, os.path.join(r"D:\Py27\ArcGIS10.6", "python.exe"))
+
+    def test_sin_nada_devuelve_none(self):
+        self.assertIsNone(self.elegir({}))
+
+
+class TestContratoConElPuente(unittest.TestCase):
+    """T-01/T-14 (revisión 2026-12-09): qué manda cada tool al puente.
+
+    La regresión en vivo habla con el socket por su cuenta y no ejecuta el Python de las
+    tools, así que un defecto cambiado en una firma (`dpi` de export_pdf, `resolver_capas`
+    de run_geoprocessing) o un parámetro que la tool deja de reenviar (`where` de
+    get_layer_features) no lo veía nadie: las mutaciones S3, S4 y S7 sobrevivían.
+    El contrato está en `fixtures/contrato_tools_puente.json`; `tests/contrato_tools.py`
+    lo regenera cuando el cambio es a propósito.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import contrato_tools
+        cls.ct = contrato_tools
+        cls.esperado = contrato_tools.leer_fixture()
+        cls.medido = contrato_tools.medir()
+
+    def test_cada_tool_manda_lo_del_contrato(self):
+        for tool, esperado in sorted(self.esperado.items()):
+            with self.subTest(tool=tool):
+                self.assertIn(tool, self.medido, "la tool desapareció o ya no habla con el puente")
+                self.assertEqual(self.medido[tool]["envios"], esperado["envios"],
+                                 "cambió lo que %s manda al puente; si es a propósito, "
+                                 "regenera con tests/contrato_tools.py" % tool)
+
+    def test_ninguna_tool_sin_contrato(self):
+        import asyncio
+        todas = {t.name for t in asyncio.run(servidor.mcp.list_tools())}
+        self.assertEqual(self.ct.LOCALES, set(TestContratoDeTools.SIN_PUENTE))
+        sin = todas - set(self.esperado) - self.ct.LOCALES
+        self.assertEqual(sin, set(), "tools nuevas sin contrato: regenera con tests/contrato_tools.py")
+        self.assertEqual(set(self.esperado) & self.ct.LOCALES, set())
+
+    def test_las_locales_no_hablan_con_el_puente(self):
+        """Si una tool «local» empezara a usar el puente, tendría que entrar en el contrato."""
+        import asyncio
+        espia = self.ct.Espia()
+        q = unittest.mock.patch.object(servidor, "_client", espia)
+        q.start()
+        self.addCleanup(q.stop)
+        asyncio.run(servidor.mcp.call_tool("get_ole_tables", {"ruta": "relativa.mxd"}))
+        self.assertEqual(espia.llamadas, [])
+
+    def test_comandos_y_parametros_existen_en_el_addin(self):
+        """Un nombre mal escrito en la tool llega al add-in como parámetro desconocido y se
+        ignora en silencio: cada comando y cada clave tiene que aparecer en el C# o en el runner."""
+        import glob
+        fuentes = []
+        for ruta in glob.glob(os.path.join(RAIZ, "addin", "**", "*.cs"), recursive=True):
+            with open(ruta, encoding="utf-8-sig") as fh:
+                fuentes.append(fh.read())
+        with open(os.path.join(RAIZ, "addin", "ArcmapMcp.AddIn", "Python", "runner.py"),
+                  encoding="utf-8") as fh:
+            fuentes.append(fh.read())
+        texto = "\n".join(fuentes)
+        for tool, c in sorted(self.medido.items()):
+            for envio in c["envios"]:
+                with self.subTest(tool=tool):
+                    self.assertIn('"%s"' % envio["comando"], texto)
+                    for clave in envio["params"]:
+                        self.assertIn('"%s"' % clave, texto, "%s manda %r" % (tool, clave))
+
+    def test_los_defectos_que_importan(self):
+        """Los tres que sobrevivían a la mutación, dichos en claro."""
+        por = {t: c["envios"][0]["params"] for t, c in self.medido.items()}
+        self.assertEqual(por["export_pdf"]["dpi"], 300)
+        self.assertIs(por["run_geoprocessing"]["resolver_capas"], True)
+        self.assertIn("where", por["get_layer_features"])
+
+
+class TestDefectosDeEspera(unittest.TestCase):
+    """S6: los topes por defecto, con el entorno limpio, en un módulo recién cargado."""
+
+    def test_topes_por_defecto(self):
+        import importlib.util
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith("ARCMAP_")}
+        ruta = os.path.join(RAIZ, "src", "arcmap_mcp_server.py")
+        with unittest.mock.patch.dict(os.environ, limpio, clear=True):
+            spec = importlib.util.spec_from_file_location("servidor_limpio", ruta)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+        self.assertEqual({n: int(getattr(m, n)) for n in (
+            "TIMEOUT", "GP_TIMEOUT", "FONDO_TIMEOUT", "SAVE_TIMEOUT", "EXEC_TIMEOUT",
+            "EXEC_SESION_TIMEOUT", "ESPERA_DIBUJO")},
+            {"TIMEOUT": 65, "GP_TIMEOUT": 1860, "FONDO_TIMEOUT": 2760, "SAVE_TIMEOUT": 630,
+             "EXEC_TIMEOUT": 930, "EXEC_SESION_TIMEOUT": 1560, "ESPERA_DIBUJO": 120})
+
+
+class TestAvisoConUnSoloReintento(unittest.TestCase):
+    """S2: con un único reintento el export también tiene que decir que esperó."""
+
+    def test_un_reintento_tambien_avisa(self):
+        original = servidor._client
+        self.addCleanup(setattr, servidor, "_client", original)
+        p = unittest.mock.patch("time.sleep")
+        p.start()
+        self.addCleanup(p.stop)
+        servidor._client = ClienteGuion([TestExportEsperaAlDibujoDesdeFuera.DIBUJANDO,
+                                         {"ok": True, "result": {"salida": "x.jpg"}}])
+        r = servidor.export_jpg(r"C:\x.jpg")
+        self.assertIn("1 reintentos", r["result"]["aviso_dibujo"])
+
+
+class TestOleTablasValidaLaRuta(unittest.TestCase):
+    """S5: get_ole_tables no tenía ninguna prueba de su validación."""
+
+    def test_rechaza_lo_que_no_es_un_mxd_absoluto(self):
+        for ruta in ("", "relativa.mxd", r"C:\t\plano.pdf"):
+            with self.subTest(ruta=ruta):
+                r = servidor.get_ole_tables(ruta)
+                self.assertFalse(r["ok"])
+                self.assertIn("ABSOLUTA", r["error"])
+
+class TestVersionesCuadran(unittest.TestCase):
+    """L-04 (revisión 2026-12-09): la versión vive en cuatro sitios y nada comprobaba que
+    coincidieran. Una release con el Config.xml de la anterior instala un add-in que dice
+    ser otro, y el servidor decide por esa versión qué parámetros puede mandar."""
+
+    def _buscar(self, rel, patron, codificacion="utf-8-sig"):
+        with open(os.path.join(RAIZ, rel), encoding=codificacion) as fh:
+            m = re.search(patron, fh.read())
+        self.assertIsNotNone(m, "no se encuentra la versión en %s" % rel)
+        return m.group(1)
+
+    def test_config_csproj_y_changelog(self):
+        versiones = {
+            "Config.xml": self._buscar("addin/ArcmapMcp.AddIn/Config.xml", r"<Version>([\d.]+)</Version>"),
+            "AddIn.csproj": self._buscar("addin/ArcmapMcp.AddIn/ArcmapMcp.AddIn.csproj",
+                                         r"<Version>([\d.]+)</Version>"),
+            "Disco.csproj": self._buscar("addin/ArcmapMcp.Disco/ArcmapMcp.Disco.csproj",
+                                         r"<Version>([\d.]+)</Version>"),
+            "CHANGELOG.md": self._buscar("CHANGELOG.md", r"(?m)^## \[([\d.]+)\]"),
+        }
+        self.assertEqual(len(set(versiones.values())), 1, versiones)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -42,6 +42,8 @@ Copy-Item (Join-Path $proj 'Config.xml') (Join-Path $stage 'config.xml')
 Copy-Item (Join-Path $proj 'Images\*.png') (Join-Path $stage 'Images')
 Copy-Item (Join-Path $out 'ArcmapMcp.AddIn.dll') (Join-Path $stage 'Install')
 Copy-Item (Join-Path $out 'Newtonsoft.Json.dll') (Join-Path $stage 'Install')
+# La MIT de Newtonsoft.Json exige su aviso junto a la DLL que se redistribuye (L-03).
+Copy-Item (Join-Path $PSScriptRoot '..\THIRD-PARTY-NOTICES.md') (Join-Path $stage 'Install')
 Copy-Item (Join-Path $outDisco 'arcmap-mcp-disco.exe') (Join-Path $stage 'Install')
 Copy-Item (Join-Path $outDisco 'arcmap-mcp-disco.exe.config') (Join-Path $stage 'Install')
 

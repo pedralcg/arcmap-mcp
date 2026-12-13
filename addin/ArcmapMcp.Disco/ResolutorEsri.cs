@@ -58,7 +58,9 @@ namespace ArcmapMcp.Disco
             try
             {
                 Assembly encontrado = Buscar(e.Name);
-                if (encontrado == null)
+                // Solo los de ESRI: el resto (los .resources de cada cultura, por ejemplo) se
+                // piden y fallan por diseño, y llenaban stderr de ruido (detalle de @psf412 en el #15).
+                if (encontrado == null && e.Name.StartsWith("ESRI.ArcGIS.", StringComparison.OrdinalIgnoreCase))
                     Console.Error.WriteLine("modo disco: no se pudo resolver " + e.Name);
                 return encontrado;
             }

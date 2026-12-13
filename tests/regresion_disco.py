@@ -32,12 +32,14 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 import arcmap_mcp_server as s  # noqa: E402
 
+import fixtures_regresion as fx  # noqa: E402  (datos de prueba: fuera del repo y de C:\temp)
+
 SEP = chr(92)
-BASE = "C:" + SEP + "temp" + SEP + "2026-09-25_etiquetas" + SEP + "maplex_ligero.mxd"
-OLE = "C:" + SEP + "temp" + SEP + "2026-10-01_prueba_2170" + SEP + "ole_P09_copia.mxd"
-VEC = ("C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP
-       + "Áreas Naturales de Interés Turístico.shp")
-DIR = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "disco"
+fx.exigir(fx.DISCO, "regresion_disco.py")
+BASE = fx.PLANTILLA
+OLE = fx.OLE
+VEC = fx.VEC
+DIR = os.path.join(fx.SALIDAS, "disco")
 OPS = [{"tool": "set_legend", "tamano": 8},
        {"tool": "set_legend_item", "capa": "guia_planos", "quitar": True},
        {"tool": "set_layer_visibility", "capa": "MUP", "visible": False}]
@@ -266,7 +268,7 @@ comprobar("replace_text: siglas y nombres del reemplazo intactos, y el titulo en
           r.get("ok") and rds == ["RN2000 rds", "Región de Murcia rds", "ÁREA rds"], rds)
 
 sys.stdout.write("--- replace_data_source: otro fichero, la simbologia se queda (2026-10-10) ---" + chr(10))
-RAS = os.path.join("C:" + os.sep, "temp", "20260715_verif_qml2lyr", "real_NUEVO.tif")
+RAS = fx.RASTER
 if os.path.isfile(RAS):
     ras_copia = os.path.join(DIR, "real_COPIA.tif")
     shutil.copyfile(RAS, ras_copia)

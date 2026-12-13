@@ -58,7 +58,7 @@ arcmap-mcp/
 │             ArcmapMcp.Disco/       ← arcmap-mcp-disco.exe: modo disco de edit_mxd_lote y compare_mxd
 │             dist/arcmap-mcp.esriaddin  ← add-in listo para instalar (lleva dentro el .exe)
 │             build.ps1              ← build sin Visual Studio (dotnet CLI)
-├── docs/     INSTALL.md · TOOLS.md · ROADMAP.md · img/ (capturas)
+├── docs/     INSTALL.md · TOOLS.md · ROADMAP.md · DECISIONES.md · img/ (capturas)
 ├── tests/    test_client_protocol.py  ← tests automáticos (no necesitan ArcMap)
 │             test_runner_py27.py      ← el runner y el auditor bajo Python 2.7, sin arcpy
 │             regresion_sesion_viva.py ← barrido manual del catálogo (ArcMap vivo)
@@ -89,8 +89,10 @@ firmas, ejemplos y los matices de ejecución de cada grupo).
 
 Qué significa «probado», que conviene decirlo con precisión:
 
-- `tests/regresion_sesion_viva.py` hace **539 comprobaciones contra una sesión de ArcMap
-  real** y cubre **58 de las 80** tools, con sus casos de error. 🔴 **Modifica el
+- `tests/regresion_sesion_viva.py` hace **585 comprobaciones contra una sesión de ArcMap
+  real** (2.20.0) y cubre **58 de las 80** tools, con sus casos de error. Prueba lo que hace
+  el add-in con cada comando; sus datos de prueba no van en el repo (ver
+  `tests/fixtures_regresion.py`). 🔴 **Modifica el
   documento abierto** (añade capas, cambia simbología, lanza geoprocesos): se lanza contra
   un mxd de pruebas, nunca contra un proyecto.
 - `tests/regresion_ddp.py` cubre las tres tools del atlas (Data Driven Pages) con **14
@@ -99,8 +101,10 @@ Qué significa «probado», que conviene decirlo con precisión:
 - `tests/regresion_disco.py` prueba `edit_mxd_lote` contra copias de un .mxd real con **50
   comprobaciones**, cada una con su control (lo guardado se lee con arcpy en otro proceso; una
   ruta relativa que se pierde al guardar tiene que salir como no verificada).
-- Otros **210 tests** corren sin ArcMap (protocolo, argumentos, lectores de .mxd y de Word,
-  runner Python 2.7, instalador).
+- Otros **241 tests** corren sin ArcMap: protocolo, argumentos, lectores de .mxd y de Word,
+  runner Python 2.7 y el **contrato de cada tool con el add-in** (las 74 que hablan con él,
+  llamadas como un cliente MCP). El instalador no tiene tests: el CI solo comprueba que los
+  `.ps1` se parsean.
 - `export_mxd_lote` no pasa por el puente y no está en la regresión: se probó sobre planos
   reales, con salida idéntica byte a byte a la exportada a mano.
 - El resto de tools se ha ejercitado **a mano** en trabajo real a lo largo de las
@@ -124,13 +128,17 @@ próxima sorpresa: si usas una versión anterior a la 2.12.0, ese fallo está la
   `export_pdf` · `refresh` · **`execute_arcpy`** (código arcpy arbitrario sobre un
   snapshot del documento — ver matiz en `docs/TOOLS.md`).
 - **Series de planos (Data Driven Pages):** `list_ddp` · `export_ddp` ·
-  `list_layout_elements` · `set_text_element` · `goto_ddp_page` · `set_definition_query` ·
+  `list_layout_elements` · `describe_layout` (la composición con medidas y estilo, para
+  calcarla en otra herramienta) · `set_text_element` · `replace_text` (buscar y reemplazar
+  por diccionario en textos, capas, clases y encabezados) · `copy_layout_elements` (logos
+  y cajetín de otro .mxd, en su sitio) · `extract_picture` (una imagen del layout a fichero) ·
+  `goto_ddp_page` · `set_definition_query` ·
   `set_layer_visibility` · `export_view_png` · `export_jpg` · **`export_mxd_lote`**
   (exporta una lista de .mxd del disco, un proceso por documento: la vía para series).
 - **Capas y datos:** `select_by_attribute` · `clear_selection` · `get_unique_values` ·
   `count_features` · `list_fields` · `get_layer_info` · `get_layer_features` · `add_layer`
   (también **servicios WMS**, y capas que no entran en la leyenda) · `remove_layer` ·
-  `apply_symbology_from_layer` · `set_scale`.
+  `duplicate_layer` · `save_layer_as_lyr` · `apply_symbology_from_layer` · `set_scale`.
 - **Tabla de contenidos y leyenda:** `add_group` (capa de grupo vacía) · `move_layer`
   (recolocar una capa o grupo sin quitarla) · `rename_layer` (renombrarla sin
   sustituirla) · `set_legend_item` (qué enseña la entrada de
@@ -149,10 +157,11 @@ próxima sorpresa: si usas una versión anterior a la 2.12.0, ese fallo está la
 - **Marcadores espaciales:** `get_bookmarks` · `add_bookmark` · `remove_bookmark` ·
   `goto_bookmark`.
 - **Geoprocesamiento y mantenimiento:** `run_geoprocessing` · `save_mxd` · `save_mxd_as` · `open_mxd` ·
-  `list_broken_data_sources` · `repair_data_source`.
+  `list_broken_data_sources` · `repair_data_source` · `replace_data_source` (apuntar una
+  capa a otro dataset conservando simbología, etiquetas y definition query).
 - **Visualización y catálogo:** **`get_canvas_screenshot`** (imagen INLINE, el agente
   ve el mapa; cancelable con ESC) · `describe_data` · `list_data_frames` / `set_active_df` ·
-  `set_extent` · `get_workspace` / `set_workspace` · `list_feature_classes` /
+  `set_extent` · `set_frame_clip` (recortar un data frame a la forma de una capa) · `get_workspace` / `set_workspace` · `list_feature_classes` /
   `list_tables` / `list_rasters`.
 - **Análisis ambiental y teledetección** (requieren Spatial/3D Analyst; corren fuera
   del proceso de ArcMap → **no congelan la GUI**): **`raster_index`** (índices
@@ -304,9 +313,9 @@ si lo pruebas, cuéntalo en una *issue*.
 **En 10.4 o anterior no funciona**, y el instalador ya no finge lo contrario: si detecta
 una de esas versiones lo dice y no instala el add-in (sí prepara el servidor y registra
 los clientes). El manifiesto declara `<Target version="10.5">` y la DLL enlaza los
-ensamblados ESRI 10.5, así que ArcMap no lo cargaría — y no explica por qué. Para usarlo
-ahí hay que **recompilar**: cambiar el `<Target>` de `addin\ArcmapMcp.AddIn\Config.xml`,
-apuntar las referencias del `.csproj` a tus ensamblados ESRI y pasar `addin\build.ps1`.
+ensamblados ESRI 10.5, así que ArcMap no lo cargaría — y no explica por qué. Para
+intentarlo ahí hay que **recompilar** contra tu versión con
+`addin\build.ps1 -ArcGISVersion 10.4` (necesita el dotnet CLI), sin garantía de que cargue.
 
 ### Instalación manual
 
@@ -320,8 +329,8 @@ Con **ArcMap cerrado**, doble clic en `addin\dist\arcmap-mcp.esriaddin` ▸ *Ins
 Si al abrir ArcMap no aparece la barra **arcmap-mcp** (el instalador de Esri a veces
 falla en silencio), instalación manual: extrae/copia el contenido del `.esriaddin`
 (es un ZIP) a
-`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.5\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
-y reabre ArcMap. La barra trae 6 botones: **Iniciar / Detener / Estado / Autoarranque /
+`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.x\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
+(`10.x` = tu versión: `Desktop10.5`, `Desktop10.8`…) y reabre ArcMap. La barra trae 6 botones: **Iniciar / Detener / Estado / Autoarranque /
 Reportar / Acerca de**. **Reportar** abre un issue de GitHub o un email pre-rellenados
 con el diagnóstico de la sesión (sin datos de proyecto); el log, que sí puede contener
 nombres de capas y rutas, no se adjunta solo. Al abrir ArcMap, el add-in comprueba en
@@ -358,6 +367,33 @@ La guía completa de los 5 clientes está en `docs/INSTALL.md`.
 Con el puente vivo, pide por MCP la herramienta `ping` → debe devolver la versión del
 add-in, el documento abierto y el nº de capas. Luego `list_layers` → tus capas. Todo OK.
 
+## Seguridad: qué protege y qué no
+
+arcmap-mcp da a un modelo de IA el control de tu ArcMap. Conviene saber qué barreras hay.
+
+**Qué ejecuta código.** `execute_arcpy` ejecuta Python arbitrario, con tus permisos. No es la única:
+`run_geoprocessing` también puede, con `CalculateValue`, con `CalculateField` en modo `PYTHON_9.3` y con
+cualquier toolbox propio (`.tbx`, `.pyt`), que es código. Si tu cliente IA te deja aprobar herramienta a
+herramienta, trata las dos igual. Las demás herramientas no ejecutan código, pero sí pueden **sobrescribir**:
+guardar el `.mxd`, exportar encima de un PDF o editar documentos por lotes.
+
+**Quién puede hablar con ArcMap.** El add-in escucha solo en `127.0.0.1` y eso no se puede cambiar. Pero el
+puerto **no pide credencial**: cualquier programa de **cualquier cuenta de ese mismo equipo** puede enviarle
+órdenes, `execute_arcpy` incluida. En un equipo personal da igual. En uno compartido (varias cuentas,
+escritorio remoto, servidor de terminal), arranca el puente solo mientras lo uses y páralo después.
+
+**Acceso desde otro equipo.** Solo por un túnel cifrado (ver [Acceso remoto](#acceso-remoto-opcional)).
+Abrir el puerto a la red daría a cualquiera de esa red ejecución de código en tu equipo.
+
+**Contenido de los mapas.** Nombres de capa, textos del layout, tablas incrustadas y atributos llegan al
+modelo tal cual. Un `.mxd` o un dato de un tercero puede llevar texto escrito para engañar al modelo («ignora
+lo anterior y…»). Con documentos que no son tuyos, no apruebes a ciegas las herramientas que ejecutan código
+o sobrescriben.
+
+**La instalación.** El instalador deja la carpeta de instalación y la del log escribibles solo por tu cuenta
+y por los administradores. Si instalas a mano en otra carpeta, comprueba sus permisos: quien pueda cambiar
+esos ficheros puede cambiar lo que ejecuta tu cliente IA.
+
 ## Acceso remoto (opcional)
 El add-in escucha **solo en `127.0.0.1`, y eso no se puede cambiar**: no hay variable
 ni ajuste para abrir el bind, a propósito. Si ArcMap corre en otro equipo, reenvía el
@@ -369,12 +405,8 @@ El túnel no es un rodeo: **termina en el `127.0.0.1` de la máquina de destino*
 que alcanza este listener sin abrir nada, y de paso cifra y autentica, que es justo lo
 que al puente le falta.
 
-> ⚠️ **Seguridad.** El puente expone `execute_arcpy`, es decir **ejecución de código
-> Python arbitrario** en la máquina que aloja ArcMap, sin autenticación, sin usuarios y
-> sin TLS: quien alcance el puerto ejecuta lo que quiera con los permisos de quien tenga
-> ArcMap abierto. El loopback no es una limitación pendiente de levantar, **es la única
-> barrera que hay**, y por eso el bind se dejó fijo. Lo que sí es configurable es el
-> **puerto**, que no cambia nada de esto: se sigue escuchando solo en loopback.
+> ⚠️ El túnel lleva el puerto a otro equipo, pero el puente sigue sin pedir credencial:
+> antes de abrirlo, lee [Seguridad: qué protege y qué no](#seguridad-qué-protege-y-qué-no).
 
 ### Cambiar el puerto: `ARCMAP_BRIDGE_PORT`
 Por defecto `27179`. Existe por un motivo concreto: cuando una instancia de ArcMap se
@@ -409,8 +441,11 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
   borrarlos quita el problema. Si llega a pasar (un script que abre otro `.mxd`), al cerrar
   ArcMap la ventana se va pero el proceso sigue vivo: no hay nada que guardar, termínalo por PID.
 - **Semántica de snapshot.** Las herramientas out-of-process trabajan sobre una
-  **copia temporal del .mxd** con el estado actual de la sesión: leen el documento
-  real (capas, definition queries, atlas), pero **sus cambios al documento no
+  **copia temporal del .mxd tal como está guardado en disco**: lo que hayas cambiado
+  en la sesión sin guardar **no está en la copia** (guarda antes con `save_mxd`; las de
+  Data Driven Pages lo recuerdan con `aviso_documento`, y `execute_arcpy` admite
+  `serializar_sesion=true`). Solo se copia desde la sesión un documento que nunca se ha guardado o que
+  está en una carpeta sin permiso de escritura. Leen el documento real (capas, definition queries, atlas), pero **sus cambios al documento no
   repercuten en la sesión viva** (las salidas a disco sí son reales, y los resultados
   de análisis se añaden al mapa al terminar). Para mutar la sesión viva usa las
   herramientas nativas (`set_*`, `add_layer`, …). Coste fijo por llamada: unos
@@ -424,18 +459,19 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
 - **Atlas grandes:** `export_ddp` sobre un atlas de cientos de páginas puede agotar la
   espera aun con el timeout amplio; exporta por lista de `valores` o por `rango`
   (varias llamadas), que además da feedback por lotes. (No hay parámetro `paginas`:
-  la firma es `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi)`.)
-- **Timeouts.** No hay uno: hay cinco en el servidor, y cada uno cubre el grupo de
-  tools que el add-in atiende de la misma manera.
+  la firma es `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi, sobrescribir)`.)
+- **Timeouts.** No hay uno: hay uno por grupo de tools que el add-in atiende de la
+  misma manera. Cada variable es el **tope del add-in**, que la lee igual que el
+  servidor (defínela en los dos sitios, como el puerto), y el servidor espera ese tope
+  más un margen.
 
-  | Variable (servidor) | Default | Qué cubre |
+  | Variable | Tope del add-in | Qué cubre |
   |---|---|---|
   | `ARCMAP_BRIDGE_TIMEOUT` | 60 s | Tools rápidas: consultas, capas, simbología, navegación |
-  | `ARCMAP_GP_TIMEOUT` | 1860 s | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry`, `export_pdf`, `export_jpg`, `export_view_png` |
-  | `ARCMAP_FONDO_TIMEOUT` | 2760 s | Lo que va a un handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
-  | `ARCMAP_SAVE_TIMEOUT` | 630 s | `save_mxd`, `save_mxd_as` y `open_mxd` |
-  | `ARCMAP_EXEC_TIMEOUT_CLIENTE` | 930 s | **Solo `execute_arcpy`** |
-  | `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | 1560 s | `execute_arcpy` con `serializar_sesion=True`: el add-in gasta hasta 600 s copiando la sesión **antes** de sus 900 s |
+  | `ARCMAP_GP_TIMEOUT` | 1800 s | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry`, `export_pdf`, `export_jpg`, `export_view_png` |
+  | `ARCMAP_FONDO_TIMEOUT` | 2700 s | Lo que va a un handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
+  | `ARCMAP_SAVE_TIMEOUT` | 600 s | `save_mxd`, `save_mxd_as` y `open_mxd` |
+  | `ARCMAP_EXEC_TIMEOUT` | 900 s | **Solo `execute_arcpy`** (con `serializar_sesion=True`, más los 600 s de copiar la sesión) |
   | `ARCMAP_ESPERA_DIBUJO` | 120 s | Los tres export cuando llegan con el mapa **aún dibujando** (E_PENDING, típico justo después de cambiar la vista o las etiquetas): el servidor espera fuera de ArcMap y reintenta cada 3 s |
 
   `execute_arcpy` **no** va por `ARCMAP_GP_TIMEOUT`: subir esa variable no alarga nada
@@ -449,10 +485,9 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
   runner huérfano (y un runner huérfano impide cerrar ArcMap). Aparte, tu cliente IA
   puede tener su propio timeout de herramienta MCP, normalmente más corto que todo esto.
 
-  **Dónde se definen, que no es intercambiable.** Las del servidor, en el bloque `env`
-  de la config MCP de tu cliente. Las del add-in (`ARCMAP_EXEC_TIMEOUT`,
-  `ARCMAP_SUBPROCESS_TIMEOUT`, `ARCMAP_PYTHON27`), como **variables de usuario de
-  Windows y antes de abrir ArcMap**: el add-in corre dentro del proceso de ArcMap, que
+  **Dónde se definen, que no es intercambiable.** Para el servidor, en el bloque `env`
+  de la config MCP de tu cliente. Para el add-in (los timeouts y `ARCMAP_PYTHON27`),
+  como **variables de usuario de Windows y antes de abrir ArcMap**: el add-in corre dentro del proceso de ArcMap, que
   no ve nada del `env` del cliente MCP — ponerlas ahí no hace absolutamente nada.
 - **Extensiones.** `raster_index`, `hydrology`, `least_cost_path` requieren **Spatial
   Analyst**; `contours`, `topographic_profile` requieren **3D Analyst** (actívalas en
@@ -476,8 +511,8 @@ admite `1024`–`65535`; un valor inválido se ignora con aviso en el log y se v
 - [x] Add-in .NET nativo (ArcObjects vía CLR, sin runtime Python embebido)
 - [x] 80 herramientas, incluido el análisis ambiental (índices espectrales, hidrología,
       curvas, perfiles 3D y ruta de mínimo coste) y series de planos reales de decenas
-      de páginas. Cobertura automática: 539 comprobaciones en sesión viva sobre 58 de
-      ellas, 50 en modo disco y 210 tests sin ArcMap (ver «Herramientas MCP»)
+      de páginas. Cobertura automática: 585 comprobaciones en sesión viva sobre 58 de
+      ellas, 50 en modo disco y 241 tests sin ArcMap (ver «Herramientas MCP»)
 - [x] Geoprocesos arcpy fuera de proceso: la GUI de ArcMap no se congela
 - [x] Cancelación de render/exports con ESC (`ITrackCancel`)
 - [x] Registrable en 5 clientes (Claude Code/Desktop, Gemini CLI, Antigravity, OpenCode)

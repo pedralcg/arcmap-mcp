@@ -41,6 +41,16 @@ def caso(funcion):
     return funcion
 
 
+def caso_windows(funcion):
+    """Un caso que solo tiene sentido en Windows (WindowsError, MoveFileExW, rutas C:\\).
+    En otro sistema (el CI de Linux) no se ejecuta: se anota como SALTADO, no como bueno,
+    y test_runner_py27 lo da por saltado (skip), para que se vea que no se probo."""
+    if os.name == "nt":
+        return caso(funcion)
+    RESULTADOS.append({"nombre": funcion.__name__, "ok": True, "saltado": "solo Windows", "error": None})
+    return funcion
+
+
 # --------------------------------------------------------------------------- #
 # arcpy de mentira.
 # --------------------------------------------------------------------------- #
@@ -399,10 +409,65 @@ class _MxdFalso(object):
         self.dataDrivenPages = ddp
 
 
+# Ruta absoluta que no existe: export_ddp rechaza las relativas y no sobrescribe.
+# Con la codificacion de nombres del sistema, no "mbcs": esa solo existe en Windows y el CI
+# corre los casos en Linux.
+# Fuera de Windows, una ruta con forma de Windows que no existe: export_ddp exige «C:\\...»
+# o UNC, y estos casos no tocan el disco (el atlas es de mentira).
+if os.name == "nt":
+    _ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode(sys.getfilesystemencoding() or "utf-8")
+else:
+    _ATLAS = u"C:\\atlas_no_existe\\atlas.pdf"
+
+
 def _con_atlas(paginas):
     ddp = _DdpFalso(paginas)
     ARCPY.mapping.MapDocument = lambda ruta: _MxdFalso(ddp)
     return ddp
+
+
+def _ddp_rechaza(params, texto):
+    _con_atlas({u"EXP-01": 1})
+    try:
+        runner.op_export_ddp({"mxd": "snapshot.mxd", "params": params})
+    except ValueError as ex:
+        assert texto in unicode(ex), unicode(ex)
+        return
+    raise AssertionError("se esperaba ValueError con %r" % texto)
+
+
+@caso
+def export_ddp_rechaza_modo_desconocido():
+    """C-03 (revisión 2026-12-09): `modo="SELECTED"` exportaba el atlas entero."""
+    _ddp_rechaza({"salida": _ATLAS, "modo": "SELECTED"}, u"ALL o CURRENT")
+
+
+@caso
+def export_ddp_rechaza_rango_y_valores_a_la_vez():
+    _ddp_rechaza({"salida": _ATLAS, "rango": u"1", "valores": [u"EXP-01"]}, u"no los dos")
+
+
+@caso
+def export_ddp_rechaza_salida_relativa():
+    for mala in (u"atlas.pdf", u"C:atlas.pdf", u"\\atlas.pdf"):
+        _ddp_rechaza({"salida": mala}, u"ruta absoluta")
+
+
+@caso_windows
+def export_ddp_no_sobrescribe_sin_permiso():
+    existente = os.path.join(_TMP, "atlas_existente.pdf").decode("mbcs")
+    with open(existente, "wb") as f:
+        f.write(b"viejo")
+    _ddp_rechaza({"salida": existente}, u"sobrescribir=True")
+    _con_atlas({u"EXP-01": 1})
+    salida = runner.op_export_ddp({"mxd": "snapshot.mxd",
+                                   "params": {"salida": existente, "sobrescribir": True}})
+    assert salida["sobrescrito"] is True, salida
+
+
+@caso
+def export_ddp_rechaza_dpi_fuera_de_rango():
+    _ddp_rechaza({"salida": _ATLAS, "dpi": 2400}, u"de 24 a 600")
 
 
 @caso
@@ -410,7 +475,7 @@ def export_ddp_delata_los_valores_que_no_existen():
     _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({
         "mxd": "snapshot.mxd",
-        "params": {"salida": "atlas.pdf", "valores": [u"EXP-01", u"EXP-99", u"EXP-02"]}})
+        "params": {"salida": _ATLAS, "valores": [u"EXP-01", u"EXP-99", u"EXP-02"]}})
     assert salida["valores_no_encontrados"] == [u"EXP-99"], salida
     # Aqui la clave SI es "aviso": el handler ExportDdp del add-in reexpide el
     # resultado del runner tal cual. El que la pisa es ExecuteArcpy, y por eso
@@ -426,7 +491,7 @@ def export_ddp_sin_fallos_no_inventa_aviso():
     _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({
         "mxd": "snapshot.mxd",
-        "params": {"salida": "atlas.pdf", "valores": [u"EXP-01", u"EXP-02"]}})
+        "params": {"salida": _ATLAS, "valores": [u"EXP-01", u"EXP-02"]}})
     assert salida["valores_no_encontrados"] == [], salida
     assert "aviso" not in salida, salida
 
@@ -436,7 +501,7 @@ def export_ddp_sigue_fallando_si_no_casa_ninguno():
     _con_atlas({u"EXP-01": 1})
     try:
         runner.op_export_ddp({"mxd": "snapshot.mxd",
-                              "params": {"salida": "atlas.pdf",
+                              "params": {"salida": _ATLAS,
                                          "valores": [u"NADA", u"TAMPOCO"]}})
     except ValueError as ex:
         assert u"Ning" in unicode(ex), unicode(ex)
@@ -448,7 +513,7 @@ def export_ddp_sigue_fallando_si_no_casa_ninguno():
 def export_ddp_modo_all_no_toca_los_valores():
     ddp = _con_atlas({u"EXP-01": 1, u"EXP-02": 2})
     salida = runner.op_export_ddp({"mxd": "snapshot.mxd",
-                                   "params": {"salida": "atlas.pdf"}})
+                                   "params": {"salida": _ATLAS}})
     assert salida["modo_efectivo"] == "ALL", salida
     assert salida["valores_no_encontrados"] == [], salida
     assert ddp.exportado[1] == "ALL", ddp.exportado
@@ -610,6 +675,7 @@ def _reiniciar_estado():
     runner._ROTAS_EN_COPIA = None
     runner._COPIA_USADA = True
     runner._MXD_ORIGINAL = None
+    runner._AVISO_LITERALES_AL_FALLAR = None
 
 
 class _Capa(object):
@@ -699,6 +765,68 @@ def unicode_error_trae_pista():
     assert datos["ok"] is False, datos
     assert u"unicode(ex)" in datos["pista"], datos
     assert u"voy" in datos["stdout"], datos
+
+
+@caso_windows
+def windows_error_con_tilde_no_pierde_la_salida():
+    """N-01 (revisión 2026-12-09). En Windows en español los mensajes de los errores
+    21, 32, 64, 87, 145, 1231 y 1232 llevan tilde, en cp1252. `unicode(ex)` sobre un
+    WindowsError así lanzaba UnicodeDecodeError DENTRO del `except` de main(): no se
+    escribía out.json y se perdían el error, el stdout y la traza."""
+    _reiniciar_estado()
+    codigo = (u"print u'antes'\nraise WindowsError(32, 'El proceso no tiene acceso al "
+              u"archivo porque est\\xe1 siendo utilizado por otro proceso')")
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"siendo utilizado" in datos["error"], datos
+    assert u"est\xe1" in datos["error"], datos
+    assert u"antes" in datos["stdout"], datos
+    assert u"WindowsError" in datos["traceback"], datos
+
+
+@caso
+def literal_sin_u_con_tilde_avisa():
+    """N-06. `"...Área..."` sin u es str UTF-8 y Windows no encuentra esa ruta: se avisa
+    con la línea. `u"..."`, `ur"..."` y `b"..."` no avisan, ni los comentarios."""
+    _reiniciar_estado()
+    codigo = (u'# ruta con tildes en un comentario: \xc1rea\n'
+              u'a = u"\xc1rea"\n'
+              u'b = ur"C:\\\xc1rea"\n'
+              u'c = "\xc1rea"\n'
+              u'RESULT = 1')
+    salida = runner.op_execute_code({"params": {"code": codigo}})
+    assert salida["result"] == 1, salida
+    assert u"L\xednea(s) 4:" in salida["aviso_literales"], salida
+
+
+@caso
+def literal_sin_u_ascii_no_avisa():
+    _reiniciar_estado()
+    salida = runner.op_execute_code({"params": {"code": u'p = "C:\\temp\\a.shp"\nRESULT = 1'}})
+    assert "aviso_literales" not in salida, salida
+
+
+@caso
+def literal_sin_u_con_tilde_avisa_tambien_al_fallar():
+    """Donde más pesa: el código falla porque no encuentra la ruta."""
+    _reiniciar_estado()
+    codigo = u'p = "C:\\temp\\\xc1rea.shp"\nopen(p)'
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"L\xednea(s) 1:" in datos["aviso_literales"], datos
+
+
+@caso_windows
+def windows_error_real_de_fichero_abierto():
+    """El caso diario: borrar un fichero que otro proceso tiene abierto (WinError 32)."""
+    _reiniciar_estado()
+    ruta = os.path.join(_TMP, "abierto.txt")
+    codigo = (u"import os\np = r'%s'\nf = open(p, 'w')\nprint u'abierto'\nos.remove(p)\n"
+              % ruta.decode("mbcs"))
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"32" in datos["error"], datos
+    assert u"abierto" in datos["stdout"], datos
 
 
 @caso
@@ -921,14 +1049,24 @@ exportador = imp.load_source("exportador_bajo_prueba", _COPIA_EXPORTADOR)
 sys.modules["auditor_mxd"] = auditor     # el `import auditor_mxd` del exportador
 
 
-def _exportar(toc, si_rotas):
+_RETENIDOS = []
+
+
+def _exportar(toc, si_rotas, retener=False):
     """Lanza main() del exportador sobre un documento de mentira. Devuelve
-    (respuesta, contenido final del destino). El destino ya tiene un plano viejo."""
+    (respuesta, contenido final del destino). El destino ya tiene un plano viejo.
+    Con `retener`, el temporal se queda abierto, como lo deja un cliente de
+    sincronización o un antivirus: moverlo encima del destino falla."""
     _auditar(toc)                         # monta ListDataFrames/ListLayers/MapDocument
 
     def _jpeg(mxd, ruta, resolution=None):
-        with open(ruta, "wb") as f:
-            f.write(b"nuevo")
+        f = open(ruta, "wb")
+        f.write(b"nuevo")
+        f.flush()
+        if retener:
+            _RETENIDOS.append(f)
+        else:
+            f.close()
     ARCPY.mapping.ExportToJPEG = _jpeg
     carpeta = tempfile.mkdtemp(dir=_TMP)
     destino = os.path.join(carpeta, "plano.jpg")
@@ -950,13 +1088,35 @@ def _exportar(toc, si_rotas):
         return respuestas[0], f.read()
 
 
-@caso
+@caso_windows
 def exportador_avisa_de_rotas_y_exporta_por_defecto():
     datos, contenido = _exportar(_TOC_CON_ROTAS, "exportar")
     assert datos["ok"] is True, datos
     assert [c["nombre"] for c in datos["capas_rotas"]] == [u"Cantones"], datos
     assert datos["capas_rotas_sin_decidir"] == 1, datos
     assert contenido == b"nuevo", contenido
+
+
+@caso_windows
+def exportador_temporal_retenido_conserva_los_dos_planos():
+    """N-05 (revisión 2026-12-09). Antes: os.remove(destino) + os.rename(temporal) se llevaba
+    por delante el plano viejo y dejaba el nuevo con nombre aleatorio sin decirlo."""
+    reintentos, espera = getattr(exportador, "_REINTENTOS_MOVER", 6), getattr(exportador, "_ESPERA_MOVER", 0.5)
+    exportador._REINTENTOS_MOVER, exportador._ESPERA_MOVER = 2, 0.01
+    try:
+        datos, contenido = _exportar(_TOC_CON_ROTAS, "exportar", retener=True)
+    finally:
+        exportador._REINTENTOS_MOVER, exportador._ESPERA_MOVER = reintentos, espera
+        for f in _RETENIDOS:
+            f.close()
+        del _RETENIDOS[:]
+    assert datos["ok"] is False and datos["fase"] == u"moviendo al destino", datos
+    assert contenido == b"viejo", contenido
+    nuevo = datos.get("plano_nuevo_en")
+    assert nuevo and os.path.isfile(nuevo), datos
+    with open(nuevo, "rb") as f:
+        assert f.read() == b"nuevo"
+    assert nuevo in datos["error"], datos
 
 
 @caso
@@ -967,7 +1127,7 @@ def exportador_con_fallar_no_toca_el_plano_anterior():
     assert contenido == b"viejo", contenido
 
 
-@caso
+@caso_windows
 def exportador_con_fallar_exporta_si_la_rota_no_se_ve():
     """La rota solo en un grupo apagado NO debe impedir el export."""
     toc = [(("PLANO", 1, 1), [_CapaTOC(u"G", visible=False, grupo=True),
@@ -1065,6 +1225,97 @@ def gp_fuera_capas_salida_solo_datos_que_existen():
     finally:
         EXISTENTES.clear()
         TIPOS.clear()
+
+
+# --------------------------------------------------------------------------- #
+# 9 — operaciones sin ningun caso hasta la 2.20.0 (T-02 y mutaciones R2-R4 de la
+# revision del 2026-12-09). Cada caso deja MapDocument como estaba.
+# --------------------------------------------------------------------------- #
+
+_MAPDOC_ORIGINAL = ARCPY.mapping.MapDocument
+
+
+@caso
+def topographic_profile_no_pisa_una_salida_existente():
+    EXISTENTES.clear()
+    del LLAMADAS[:]
+    EXISTENTES.add(u"C:\\salidas\\perfil.shp")
+    try:
+        runner.op_topographic_profile({"params": {"superficie": u"mdt.tif",
+                                                  "lineas": u"eje.shp",
+                                                  "salida": u"C:\\salidas\\perfil.shp"}})
+    except ValueError as ex:
+        assert u"ya existe" in unicode(ex), unicode(ex)
+        assert LLAMADAS == [], "se gasto el geoproceso pese a abortar: %r" % (LLAMADAS,)
+        return
+    finally:
+        EXISTENTES.clear()
+    raise AssertionError("con la salida ya escrita tenia que abortar")
+
+
+@caso
+def topographic_profile_interpola_la_salida_nueva():
+    EXISTENTES.clear()
+    del LLAMADAS[:]
+    r = runner.op_topographic_profile({"params": {"superficie": u"mdt.tif",
+                                                  "lineas": u"eje.shp",
+                                                  "salida": u"C:\\salidas\\perfil3d.shp"}})
+    assert LLAMADAS == [("InterpolateShape", u"C:\\salidas\\perfil3d.shp")], LLAMADAS
+    assert r["salida"] == u"C:\\salidas\\perfil3d.shp", r
+
+
+@caso
+def export_ddp_sin_extension_le_pone_pdf_una_vez():
+    try:
+        for pedida, esperada in ((_ATLAS[:-4], _ATLAS), (_ATLAS, _ATLAS)):
+            ddp = _con_atlas({u"EXP-01": 1})
+            runner.op_export_ddp({"mxd": "snapshot.mxd", "params": {"salida": pedida}})
+            assert ddp.exportado[0] == esperada, (pedida, ddp.exportado[0])
+    finally:
+        ARCPY.mapping.MapDocument = _MAPDOC_ORIGINAL
+
+
+class _Campo(object):
+    def __init__(self, nombre):
+        self.name = nombre
+
+
+class _Indice(object):
+    name = u"Cuadricula"
+
+
+class _DdpConIndice(object):
+    def __init__(self, n):
+        self.pageCount = n
+        self.pageNameField = _Campo(u"HOJA")
+        self.indexLayer = _Indice()
+
+
+def _listar_ddp(n, params):
+    ddp = _DdpConIndice(n)
+    ARCPY.mapping.MapDocument = lambda ruta: _MxdFalso(ddp)
+    ARCPY.da.SearchCursor = lambda capa, campos: iter([(u"H-%03d" % i,) for i in range(n)])
+    try:
+        return runner.op_list_ddp({"mxd": "snapshot.mxd", "params": params})
+    finally:
+        ARCPY.mapping.MapDocument = _MAPDOC_ORIGINAL
+        del ARCPY.da.SearchCursor
+
+
+@caso
+def list_ddp_por_defecto_trae_hasta_500_valores():
+    r = _listar_ddp(600, {})
+    assert len(r["valores"]) == 500, len(r["valores"])
+    assert r["valores_truncados"] is True, r
+    assert (r["campo_nombre"], r["capa_indice"], r["num_paginas"]) == (u"HOJA", u"Cuadricula", 600), r
+
+
+@caso
+def list_ddp_respeta_el_tope_pedido_y_no_trunca_si_cabe():
+    r = _listar_ddp(12, {"max_valores": 3})
+    assert r["valores"] == [u"H-000", u"H-001", u"H-002"] and r["valores_truncados"] is True, r
+    r = _listar_ddp(12, {})
+    assert len(r["valores"]) == 12 and r["valores_truncados"] is False, r
 
 
 # --------------------------------------------------------------------------- #

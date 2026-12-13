@@ -6,6 +6,7 @@ using ESRI.ArcGIS.ArcMapUI;
 using ESRI.ArcGIS.Carto;
 using ESRI.ArcGIS.Display;
 using ESRI.ArcGIS.esriSystem;
+using ESRI.ArcGIS.Geodatabase;
 using ESRI.ArcGIS.Geometry;
 using Newtonsoft.Json.Linq;
 
@@ -56,7 +57,8 @@ namespace ArcmapMcp.AddIn.Handlers
             string nombreCapa = (string)parameters["capa"];
             if (!string.IsNullOrEmpty(nombreCapa))
             {
-                map = MapHandlers.FocusMap(out doc);
+                // 'data_frame' (interno): la verificación del modo disco lee la capa en su marco (N-08).
+                map = MapHandlers.MapaPedido(parameters, out doc);
                 IRasterLayer rl = MapHandlers.FindLayer(map, nombreCapa) as IRasterLayer;
                 if (rl != null)
                     return EditarRaster(parameters, rl, map, doc);
@@ -92,92 +94,160 @@ namespace ArcmapMcp.AddIn.Handlers
                 return Protocol.Result(ConAvisoDeRota(Estado(gfl, null), rota));
 
             JObject antes = Estado(gfl, null);
-            IFeatureRenderer fr = gfl.Renderer;
-            if (anadir != null)
-                AnadirValores(fr as IUniqueValueRenderer, categoria, anadir);
-            if (encabezado != null)
-                PonerEncabezado(fr as ILegendInfo, encabezado);
-            if (!c.AlgoQueCambiar && nuevaEtiqueta == null)
+            // Foto del renderer y de la transparencia: si algo falla a mitad (una categoría que no
+            // existe tras haber cambiado el encabezado o las clases previas del bucle), se vuelve a
+            // como estaba. Antes la capa se quedaba cambiada a medias y la tool respondía error
+            // (H-04, revisión 2026-12-09).
+            FotoSimbologia foto = FotoSimbologia.De(gfl);
+            try
             {
-                MapHandlers.NotificarCambioContenido(map, doc);
-                return Protocol.Result(ConAvisoDeRota(Estado(gfl, antes), rota));
-            }
-
-            ISimpleRenderer simple = fr as ISimpleRenderer;
-            IUniqueValueRenderer unicos = fr as IUniqueValueRenderer;
-            IClassBreaksRenderer rangos = fr as IClassBreaksRenderer;
-            var tocadas = new List<string>();
-
-            if (simple != null)
-            {
-                if (categoria != null)
-                    throw new ArgumentException("La capa tiene símbolo único: no hay categorías que elegir."
-                        + " Quita 'categoria'.");
-                if (c.AlgoQueCambiar)
-                    simple.Symbol = Retocado(simple.Symbol, c);
-                if (nuevaEtiqueta != null)
-                    simple.Label = nuevaEtiqueta;
-                tocadas.Add("(símbolo único)");
-            }
-            else if (unicos != null || rangos != null)
-            {
-                List<Clase> clases = Clases(unicos, rangos);
-                List<Clase> objetivo;
-                // Sin clases, «todas» es ninguna: respondía ok sin cambiar nada (2026-10-10, una
-                // capa de valores únicos de un .mxd real que dibuja solo «todos los demás valores»).
-                if (clases.Count == 0 && categoria == null)
-                    throw new ArgumentException("La capa está " + (unicos != null ? "por valores únicos" : "por rangos")
-                        + " pero sin ninguna clase: no hay categorías a las que aplicar el cambio (lo que se"
-                        + " dibuja, si algo, es «todos los demás valores»). Para darle un símbolo, set_single_symbology.");
-                if (categoria != null)
+                IFeatureRenderer fr = gfl.Renderer;
+                if (anadir != null)
+                    AnadirValores(fr as IUniqueValueRenderer, categoria, anadir, rota ? null : gfl);
+                if (encabezado != null)
+                    PonerEncabezado(fr as ILegendInfo, encabezado);
+                if (!c.AlgoQueCambiar && nuevaEtiqueta == null)
                 {
-                    objetivo = ElegirClases(clases, categoria);
-                    if (objetivo.Count == 0)
-                        throw new ArgumentException("No hay ninguna categoría '" + categoria + "'. Categorías (valor ="
-                            + " etiqueta): " + string.Join(" | ", clases.ConvertAll(k => k.Valor + " = " + k.Etiqueta)));
+                    MapHandlers.NotificarCambioContenido(map, doc);
+                    JObject estado = ConAvisoDeRota(Estado(gfl, antes), rota);
+                    // Lo que ArcMap dibuja con los valores añadidos, no lo que se escribió (H-06).
+                    if (anadir != null && !rota)
+                        UniqueValuesHandlers.AnadirComprobacionDibujo(estado, gfl, gfl.Renderer);
+                    return Protocol.Result(estado);
                 }
-                else if (nuevaEtiqueta != null)
+
+                ISimpleRenderer simple = fr as ISimpleRenderer;
+                IUniqueValueRenderer unicos = fr as IUniqueValueRenderer;
+                IClassBreaksRenderer rangos = fr as IClassBreaksRenderer;
+                var tocadas = new List<string>();
+
+                if (simple != null)
                 {
-                    throw new ArgumentException("'etiqueta' cambia el texto de UNA clase en la leyenda: indica"
-                        + " 'categoria' (valor o etiqueta actual). Con " + clases.Count + " clases, ponerles a"
-                        + " todas el mismo texto no es lo que nadie quiere.");
+                    if (categoria != null)
+                        throw new ArgumentException("La capa tiene símbolo único: no hay categorías que elegir."
+                            + " Quita 'categoria'.");
+                    if (c.AlgoQueCambiar)
+                        simple.Symbol = Retocado(simple.Symbol, c);
+                    if (nuevaEtiqueta != null)
+                        simple.Label = nuevaEtiqueta;
+                    tocadas.Add("(símbolo único)");
+                }
+                else if (unicos != null || rangos != null)
+                {
+                    List<Clase> clases = Clases(unicos, rangos);
+                    List<Clase> objetivo;
+                    // Sin clases, «todas» es ninguna: respondía ok sin cambiar nada (2026-10-10, una
+                    // capa de valores únicos de un .mxd real que dibuja solo «todos los demás valores»).
+                    if (clases.Count == 0 && categoria == null)
+                        throw new ArgumentException("La capa está " + (unicos != null ? "por valores únicos" : "por rangos")
+                            + " pero sin ninguna clase: no hay categorías a las que aplicar el cambio (lo que se"
+                            + " dibuja, si algo, es «todos los demás valores»). Para darle un símbolo, set_single_symbology.");
+                    if (categoria != null)
+                    {
+                        objetivo = ElegirClases(clases, categoria);
+                        if (objetivo.Count == 0)
+                            throw new ArgumentException("No hay ninguna categoría '" + categoria + "'. Categorías (valor ="
+                                + " etiqueta): " + string.Join(" | ", clases.ConvertAll(k => k.Valor + " = " + k.Etiqueta)));
+                    }
+                    else if (nuevaEtiqueta != null)
+                    {
+                        throw new ArgumentException("'etiqueta' cambia el texto de UNA clase en la leyenda: indica"
+                            + " 'categoria' (valor o etiqueta actual). Con " + clases.Count + " clases, ponerles a"
+                            + " todas el mismo texto no es lo que nadie quiere.");
+                    }
+                    else
+                    {
+                        // Sin categoría se aplica a TODAS, pero no el relleno: poner el mismo
+                        // color de relleno a todas las clases borra la clasificación sin avisar.
+                        if (c.ColorRelleno != null || c.SinRelleno)
+                            throw new ArgumentException("La capa está clasificada en " + clases.Count + " categorías:"
+                                + " cambiar el relleno de todas a la vez borraría la clasificación. Indica 'categoria'"
+                                + " (valor o etiqueta), o usa set_single_symbology si de verdad quieres un solo color."
+                                + " El borde, su grosor, el tamaño y la transparencia sí se pueden cambiar en todas.");
+                        objetivo = clases;
+                    }
+                    if (nuevaEtiqueta != null && objetivo.Count > 1)
+                        throw new ArgumentException("'" + categoria + "' casa con " + objetivo.Count + " clases (por"
+                            + " valor y por etiqueta): ponerles el mismo texto las haría indistinguibles en la"
+                            + " leyenda. Usa el VALOR de la clase: " + string.Join(" | ",
+                                objetivo.ConvertAll(k => k.Valor + " = " + k.Etiqueta)));
+                    foreach (Clase k in objetivo)
+                    {
+                        if (c.AlgoQueCambiar)
+                            k.Poner(Retocado(k.Leer(), c));
+                        if (nuevaEtiqueta != null)
+                            k.PonerEtiqueta(nuevaEtiqueta);
+                        tocadas.Add(k.Etiqueta);
+                    }
                 }
                 else
                 {
-                    // Sin categoría se aplica a TODAS, pero no el relleno: poner el mismo
-                    // color de relleno a todas las clases borra la clasificación sin avisar.
-                    if (c.ColorRelleno != null || c.SinRelleno)
-                        throw new ArgumentException("La capa está clasificada en " + clases.Count + " categorías:"
-                            + " cambiar el relleno de todas a la vez borraría la clasificación. Indica 'categoria'"
-                            + " (valor o etiqueta), o usa set_single_symbology si de verdad quieres un solo color."
-                            + " El borde, su grosor, el tamaño y la transparencia sí se pueden cambiar en todas.");
-                    objetivo = clases;
+                    throw new ArgumentException("La simbología de la capa es de un tipo que edit_symbol no sabe editar ("
+                        + TipoRenderer(fr) + "). Sabe: símbolo único, valores únicos y rangos.");
                 }
-                if (nuevaEtiqueta != null && objetivo.Count > 1)
-                    throw new ArgumentException("'" + categoria + "' casa con " + objetivo.Count + " clases (por"
-                        + " valor y por etiqueta): ponerles el mismo texto las haría indistinguibles en la"
-                        + " leyenda. Usa el VALOR de la clase: " + string.Join(" | ",
-                            objetivo.ConvertAll(k => k.Valor + " = " + k.Etiqueta)));
-                foreach (Clase k in objetivo)
-                {
-                    if (c.AlgoQueCambiar)
-                        k.Poner(Retocado(k.Leer(), c));
-                    if (nuevaEtiqueta != null)
-                        k.PonerEtiqueta(nuevaEtiqueta);
-                    tocadas.Add(k.Etiqueta);
-                }
+
+                AplicarTransparencia(gfl, c);
+                MapHandlers.NotificarCambioContenido(map, doc);
+                JObject r = Estado(gfl, antes);
+                r["categorias_cambiadas"] = new JArray(tocadas.ToArray());
+                return Protocol.Result(ConAvisoDeRota(r, rota));
             }
-            else
+            catch
             {
-                throw new ArgumentException("La simbología de la capa es de un tipo que edit_symbol no sabe editar ("
-                    + TipoRenderer(fr) + "). Sabe: símbolo único, valores únicos y rangos.");
+                foto.Restaurar(gfl);
+                MapHandlers.NotificarCambioContenido(map, doc);
+                throw;
+            }
+        }
+
+        /// <summary>Renderer (clonado) y transparencia de una capa, para devolverla a como estaba
+        /// si una edición falla a mitad.</summary>
+        private sealed class FotoSimbologia
+        {
+            private IFeatureRenderer _original;
+            private short? _transparencia;
+            private string[] _encabezados;
+
+            /// <summary>Guarda el renderer ORIGINAL y deja en la capa una copia, que es la que se
+            /// edita: si algo falla, se repone el original, que nadie ha tocado. Clonar y editar el
+            /// original no bastaba: la copia comparte los grupos de leyenda, y el encabezado
+            /// cambiado seguía ahí tras restaurar (regresión 2.20.0, 2026-12-13). Los encabezados
+            /// se guardan además como texto y se reponen.</summary>
+            internal static FotoSimbologia De(IGeoFeatureLayer gfl)
+            {
+                var f = new FotoSimbologia { _original = gfl.Renderer };
+                ILegendInfo li = gfl.Renderer as ILegendInfo;
+                if (li != null)
+                {
+                    f._encabezados = new string[li.LegendGroupCount];
+                    for (int i = 0; i < li.LegendGroupCount; i++)
+                        f._encabezados[i] = li.get_LegendGroup(i).Heading;
+                }
+                ESRI.ArcGIS.esriSystem.IClone clon = gfl.Renderer as ESRI.ArcGIS.esriSystem.IClone;
+                if (clon != null)
+                    gfl.Renderer = (IFeatureRenderer)clon.Clone();
+                ILayerEffects ef = gfl as ILayerEffects;
+                if (ef != null && ef.SupportsTransparency)
+                    f._transparencia = ef.Transparency;
+                return f;
             }
 
-            AplicarTransparencia(gfl, c);
-            MapHandlers.NotificarCambioContenido(map, doc);
-            JObject r = Estado(gfl, antes);
-            r["categorias_cambiadas"] = new JArray(tocadas.ToArray());
-            return Protocol.Result(ConAvisoDeRota(r, rota));
+            internal void Restaurar(IGeoFeatureLayer gfl)
+            {
+                try
+                {
+                    if (_original != null)
+                        gfl.Renderer = _original;
+                    ILegendInfo li = gfl.Renderer as ILegendInfo;
+                    if (li != null && _encabezados != null)
+                        for (int i = 0; i < _encabezados.Length && i < li.LegendGroupCount; i++)
+                            li.get_LegendGroup(i).Heading = _encabezados[i];
+                    ILayerEffects ef = gfl as ILayerEffects;
+                    if (ef != null && _transparencia.HasValue)
+                        ef.Transparency = _transparencia.Value;
+                }
+                catch { /* restaurar es lo último que se intenta: el error que vale es el original */ }
+            }
         }
 
         /// <summary>Sin ningún parámetro de cambio: edit_symbol solo devuelve el estado.</summary>
@@ -231,7 +301,7 @@ namespace ArcmapMcp.AddIn.Handlers
         /// se dibujan con su símbolo y salen bajo su etiqueta, sin tocar el resto. Es lo de
         /// «todo lo de año 0 → Sin actuación programada» de una serie de montes (2026-10-06).
         /// </summary>
-        private static void AnadirValores(IUniqueValueRenderer uvr, string categoria, JArray anadir)
+        private static void AnadirValores(IUniqueValueRenderer uvr, string categoria, JArray anadir, ILayer lyr)
         {
             if (uvr == null)
                 throw new ArgumentException("'anadir_valores' es para capas por valores únicos.");
@@ -244,16 +314,25 @@ namespace ArcmapMcp.AddIn.Handlers
                     ? "No hay ninguna categoría '" + categoria + "'. Categorías (valor = etiqueta): "
                       + string.Join(" | ", clases.ConvertAll(k => k.Valor + " = " + k.Etiqueta))
                     : "'" + categoria + "' casa con " + objetivo.Count + " clases: usa su VALOR.");
-            foreach (JToken t in anadir)
+            // Como texto de ArcMap, según el tipo de cada campo: un 0.5 en un Double se
+            // escribe «0,5» en un Windows en español, o no casa (H-06). Con la capa rota no
+            // se conocen los tipos y se escribe tal cual.
+            var tipos = new List<esriFieldType?>();
+            IFields campos = null;
+            try { campos = lyr != null ? QueryHandlers.CamposDeCapa(lyr) : null; } catch { }
+            for (int i = 0; i < uvr.FieldCount; i++)
+                tipos.Add(campos != null ? ValoresArcMap.TipoDe(campos, uvr.get_Field(i)) : null);
+            string delim = uvr.FieldCount > 1 ? uvr.FieldDelimiter : null;
+            var textos = anadir.Select(t => ValoresArcMap.PedidoCombinado(t, tipos, delim)).ToList();
+            foreach (string v in textos)
             {
-                string v = Convert.ToString(((JValue)t).Value, CultureInfo.InvariantCulture);
                 Clase duena = clases.Find(k => k.Valor == v || k.Agrupados.Contains(v));
                 if (duena != null)
                     throw new ArgumentException("El valor '" + v + "' ya está en la clase '" + duena.Etiqueta + "'. Un valor"
                         + " va en una sola clase: si es una clase propia, quítala antes con edit_symbol(quitar=True).");
             }
-            foreach (JToken t in anadir)
-                uvr.AddReferenceValue(Convert.ToString(((JValue)t).Value, CultureInfo.InvariantCulture), objetivo[0].Valor);
+            foreach (string v in textos)
+                uvr.AddReferenceValue(v, objetivo[0].Valor);
         }
 
         /// <summary>
@@ -520,7 +599,8 @@ namespace ArcmapMcp.AddIn.Handlers
             string capa = (string)parameters["capa"];
             if (string.IsNullOrEmpty(capa))
                 throw new ArgumentException("Indica 'capa' (nombre en la TOC, o ruta 'Grupo/Capa').");
-            map = MapHandlers.FocusMap(out doc);
+            // Sin 'data_frame', el activo, como siempre; con él, el marco pedido sin activarlo.
+            map = MapHandlers.MapaPedido(parameters, out doc);
             ILayer lyr = MapHandlers.FindLayer(map, capa);
             IGeoFeatureLayer gfl = lyr as IGeoFeatureLayer;
             if (gfl == null)
@@ -608,6 +688,8 @@ namespace ArcmapMcp.AddIn.Handlers
                 if (c.ColorBorde != null || c.GrosorBorde != null || c.Patron != null)
                 {
                     ILineSymbol borde = relleno.Outline ?? new SimpleLineSymbolClass();
+                    if (c.Patron == null && (c.ColorBorde != null || c.GrosorBorde != null))
+                        HacerVisible(borde);
                     if (c.Patron != null) borde = ConPatron(borde, c.Patron);
                     if (c.ColorBorde != null) borde.Color = c.ColorBorde;
                     if (c.GrosorBorde != null) borde.Width = c.GrosorBorde.Value;
@@ -621,6 +703,8 @@ namespace ArcmapMcp.AddIn.Handlers
                     linea = ConPatron(linea, c.Patron);
                     sym = (ISymbol)linea;
                 }
+                else if (c.ColorBorde != null || c.GrosorBorde != null)
+                    HacerVisible(linea);
                 if (c.ColorBorde != null) linea.Color = c.ColorBorde;
                 if (c.GrosorBorde != null) linea.Width = c.GrosorBorde.Value;
             }
@@ -954,6 +1038,28 @@ namespace ArcmapMcp.AddIn.Handlers
             return r;
         }
 
+        /// <summary>Una línea que no pinta: color nulo, o una línea simple con estilo nulo
+        /// (esriSLSNull), cuyo Color es un valor muerto. El simétrico del relleno «Hollow»
+        /// (H-05, revisión 2026-12-09): el add-in mismo fabrica esos bordes en los ráster.</summary>
+        internal static bool LineaNula(ILineSymbol linea)
+        {
+            if (linea == null)
+                return true;
+            ISimpleLineSymbol simple = linea as ISimpleLineSymbol;
+            if (simple != null && simple.Style == esriSimpleLineStyle.esriSLSNull)
+                return true;
+            return linea.Color == null || linea.Color.NullColor;
+        }
+
+        /// <summary>Pedir color o grosor de borde es pedir que se vea: una línea simple con
+        /// estilo nulo pasa a continua. Antes respondía ok y el borde seguía sin dibujarse.</summary>
+        private static void HacerVisible(ILineSymbol linea)
+        {
+            ISimpleLineSymbol simple = linea as ISimpleLineSymbol;
+            if (simple != null && simple.Style == esriSimpleLineStyle.esriSLSNull)
+                simple.Style = esriSimpleLineStyle.esriSLSSolid;
+        }
+
         /// <summary>Un relleno que no pinta: color nulo, o un relleno simple con el estilo
         /// «Hollow» (Style = esriSFSNull), cuyo Color es un valor muerto.</summary>
         private static bool RellenoHueco(IFillSymbol relleno)
@@ -984,9 +1090,11 @@ namespace ArcmapMcp.AddIn.Handlers
                 d["color_relleno"] = hueco ? null : Parametros.Hex(relleno.Color);
                 d["sin_relleno"] = hueco;
                 ILineSymbol borde = relleno.Outline;
-                d["color_borde"] = borde != null ? Parametros.Hex(borde.Color) : null;
-                d["grosor_borde"] = borde != null ? borde.Width : 0.0;
-                if (borde != null)
+                bool sinBorde = LineaNula(borde);
+                d["color_borde"] = sinBorde ? null : Parametros.Hex(borde.Color);
+                d["grosor_borde"] = sinBorde ? 0.0 : borde.Width;
+                d["sin_borde"] = sinBorde;
+                if (!sinBorde)
                     d["patron_borde"] = PatronDe(borde);
                 int capasBorde = CapasDe(borde as ISymbol);
                 if (capasBorde > 0)
@@ -1003,9 +1111,12 @@ namespace ArcmapMcp.AddIn.Handlers
             }
             else if (linea != null)
             {
-                d["color_borde"] = Parametros.Hex(linea.Color);
+                bool nula = LineaNula(linea);
+                d["color_borde"] = nula ? null : Parametros.Hex(linea.Color);
                 d["grosor_borde"] = linea.Width;
                 d["patron_linea"] = PatronDe(linea);
+                if (nula)
+                    d["sin_linea"] = true;
             }
             else if (marca != null)
             {

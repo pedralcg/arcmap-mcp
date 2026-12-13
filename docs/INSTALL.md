@@ -24,10 +24,10 @@ registra el servidor en los clientes IA detectados.
 Desde terminal es lo mismo, lanzado desde esa carpeta:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1   # clientes detectados automáticamente
-.\install.ps1 -Clientes todos                            # o los cinco, detectados o no
-.\install.ps1 -Clientes claude-desktop                   # o solo uno
-.\install.ps1 -Destino D:\herramientas\arcmap-mcp        # otra ubicación fija
+powershell -ExecutionPolicy Bypass -File .\install.ps1                                # clientes detectados
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Clientes todos                # los cinco, detectados o no
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Clientes claude-code,gemini   # los que digas
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Destino D:\herramientas\arcmap-mcp  # otra ubicación fija
 ```
 
 > Si `C:\mcp\arcmap-mcp` ya es un **clon git** (una copia de desarrollo), un ZIP no lo
@@ -158,8 +158,8 @@ Esto deja el intérprete en:
 
 **Si el instalador falla en silencio** (no hay barra ni rastro en el Add-In Manager):
 el `.esriaddin` es un ZIP — extráelo a
-`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.5\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
-(la carpeta debe contener `Config.xml` e `Install\`) y reabre ArcMap.
+`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.x\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
+(`10.x` = tu versión de ArcMap; la carpeta debe contener `Config.xml` e `Install\`) y reabre ArcMap.
 
 > **El modo disco no se instala aparte.** `arcmap-mcp-disco.exe`, el ejecutable que usan
 > `edit_mxd_lote` y `compare_mxd` para trabajar sobre un `.mxd` sin abrirlo en ArcMap,
@@ -205,7 +205,9 @@ el `.esriaddin` es un ZIP — extráelo a
 > **Rutas:** usa barras normales `/` (como hacen los demás MCP de GIS: qgis,
 > arcgis-pro). Funcionan en Windows y evitan el doble-escape `\\`.
 > El bloque `env` es **opcional**: solo si cambias host/puerto/timeouts (p. ej.
-> `"env": {"ARCMAP_GP_TIMEOUT": "3600"}`).
+> `"env": {"ARCMAP_GP_TIMEOUT": "3600"}`). Los timeouts los lee **también el add-in**:
+> ponlos además en las variables de usuario de Windows antes de abrir ArcMap (ver
+> *Variables de entorno*).
 
 Mismo `command`/`args` para todos los clientes; cambia solo el **fichero** y, en
 algún caso, la **clave** y el **estilo** del JSON.
@@ -276,7 +278,7 @@ nº de capas. Luego `list_layers` → devuelve tus capas. Para feedback visual,
 |---|---|
 | Instalación (la fija el instalador) | `C:\mcp\arcmap-mcp` (o `-Destino`, o la carpeta del clon git) |
 | Add-in .NET (instalador) | `C:\mcp\arcmap-mcp\addin\dist\arcmap-mcp.esriaddin` |
-| Add-in instalado | `%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.5\{51f4ce63-…}\` |
+| Add-in instalado | `%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.x\{51f4ce63-…}\` (10.x = tu versión) |
 | Log del add-in | `C:\MCP_Logs\arcmap-mcp.log` |
 | Intérprete del servidor (venv LOCAL) | `C:\Users\<USUARIO>\AppData\Local\arcmap-mcp\venv\Scripts\python.exe` |
 | Script del servidor MCP | `C:\mcp\arcmap-mcp\src\arcmap_mcp_server.py` |
@@ -316,7 +318,7 @@ y los exports sí ocupan la interfaz mientras duran. Tres cosas a tener en cuent
 3. **Atlas grandes.** `export_ddp` sobre cientos de páginas puede agotar la espera aun
    con el timeout amplio: exporta por lista de `valores` o por `rango`. (No existe un
    parámetro `paginas`; la firma es
-   `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi)`.)
+   `export_ddp(salida, modo, rango, valores, un_pdf_por_pagina, dpi, sobrescribir)`.)
 
 ## Variables de entorno
 
@@ -328,15 +330,23 @@ porque no es intercambiable:
 |---|---|---|---|
 | `ARCMAP_BRIDGE_HOST` | server | `127.0.0.1` | Extremo local del túnel, si no es el loopback |
 | `ARCMAP_BRIDGE_PORT` | **server y add-in** | `27179` | Puerto del puente (1024-65535) |
-| `ARCMAP_BRIDGE_TIMEOUT` | server | `60` | Tools rápidas: consultas, capas, simbología, navegación |
-| `ARCMAP_GP_TIMEOUT` | server | `1860` | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry` y los 3 export |
-| `ARCMAP_FONDO_TIMEOUT` | server | `2760` | Handler de fondo: las 3 de Data Driven Pages y las 5 ambientales |
-| `ARCMAP_SAVE_TIMEOUT` | server | `630` | `save_mxd` y `save_mxd_as` |
-| `ARCMAP_EXEC_TIMEOUT_CLIENTE` | server | `930` | **Solo `execute_arcpy`** |
-| `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | server | `1560` | `execute_arcpy` con `serializar_sesion=True` (600 s de copia + 900 s de ejecución + margen) |
-| `ARCMAP_EXEC_TIMEOUT` | add-in | `900` | Tope del subproceso de `execute_arcpy` |
-| `ARCMAP_SUBPROCESS_TIMEOUT` | add-in | `1800` | Tope del resto de trabajos del runner (DDP, ambientales) |
-| `ARCMAP_PYTHON27` | add-in | `C:\Python27\ArcGIS10.5\python.exe` | Ruta del Python 2.7 del runner arcpy |
+| `ARCMAP_BRIDGE_TIMEOUT` | **server y add-in** | `60` | Tools rápidas: consultas, capas, simbología, navegación |
+| `ARCMAP_GP_TIMEOUT` | **server y add-in** | `1800` | Lo que ocupa el hilo de ArcMap: `run_geoprocessing`, `calculate_geometry` y los 3 export |
+| `ARCMAP_FONDO_TIMEOUT` | **server y add-in** | `2700` | Handler de fondo: las 3 de Data Driven Pages y las 5 ambientales (nunca menos de 600 + `ARCMAP_SUBPROCESS_TIMEOUT` + 300) |
+| `ARCMAP_SAVE_TIMEOUT` | **server y add-in** | `600` | `save_mxd`, `save_mxd_as` y `open_mxd` |
+| `ARCMAP_EXEC_TIMEOUT` | **server y add-in** | `900` | Tope del subproceso de `execute_arcpy` |
+| `ARCMAP_SUBPROCESS_TIMEOUT` | **server y add-in** | `1800` | Tope del resto de trabajos del runner (DDP, ambientales) |
+| `ARCMAP_EXEC_TIMEOUT_CLIENTE` | server | `ARCMAP_EXEC_TIMEOUT` + 30 | Solo si quieres fijar a mano la espera del server en `execute_arcpy` |
+| `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | server | 600 + `ARCMAP_EXEC_TIMEOUT` + 60 | Lo mismo con `serializar_sesion=True` |
+| `ARCMAP_PYTHON27` | **server y add-in** | el de la versión de ArcMap instalada | Python 2.7 del runner arcpy (add-in) y de `audit_folder` / `export_mxd_lote` (server) |
+| `ARCMAP_ESPERA_DIBUJO` | server | `120` | Espera de los export y la captura con el mapa aún dibujando (E_PENDING): reintenta cada 3 s |
+| `ARCMAP_DISCO_EXE` | server | el del add-in instalado | `arcmap-mcp-disco.exe` de `edit_mxd_lote` / `compare_mxd`; solo para probar uno compilado a mano |
+
+Desde la 2.20.0 los timeouts son **el tope del add-in**, y el server espera cada uno un
+margen más (5 s el corto, 60 s el de geoproceso y el de fondo, 30 s el de guardar): así
+vence siempre primero el add-in, que responde un error que dice qué pasó, y no un corte
+mudo de socket. Por eso las marcadas **server y add-in** hay que ponerlas en los dos
+sitios, como el puerto.
 
 Las del **server** van en el bloque `env` de la config MCP del cliente (o en el entorno
 desde el que ese cliente arranca). Las del **add-in** van en las **variables de usuario

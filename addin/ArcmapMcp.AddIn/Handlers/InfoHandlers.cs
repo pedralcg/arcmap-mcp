@@ -118,7 +118,8 @@ namespace ArcmapMcp.AddIn.Handlers
             // elige a ciegas entre dos capas con el mismo nombre.
             ILayer objetivo = MapHandlers.FindLayer(map, nombre);
 
-            IEnvelope extent = objetivo.AreaOfInterest;
+            // Con definition query, las entidades que deja pasar, no la capa entera (H-01).
+            IEnvelope extent = MapHandlers.ExtentCapa(objetivo);
             if (extent == null || extent.IsEmpty)
                 throw new InvalidOperationException("La capa no tiene extent utilizable: " + nombre);
 

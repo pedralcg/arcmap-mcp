@@ -24,6 +24,12 @@ propios PR.
      ArcMap** y pasar `tests/regresion_sesion_viva.py` (y `regresion_ddp.py` si toca
      exports o Data Driven Pages, y `regresion_disco.py` si toca `edit_mxd_lote`,
      `compare_mxd` o `ArcmapMcp.Disco`) contra ese ArcMap. Pegar el resumen en el PR.
+   - **La regresión que vale es la del binario que se publica.** Tras el ÚLTIMO
+     `build.ps1` (el del commit de la versión, después de rebasar y de mergear otros PR),
+     instalar ese `.esriaddin`, comprobar que su SHA-256 es el de `addin\dist` y pasar
+     ahí las regresiones. El hash va en el PR junto al resumen. La 2.19.0 se publicó con
+     un binario que solo había pasado la de disco (revisión del 2026-12-09).
+   - Los datos de las regresiones viven fuera del repo: ver `tests/fixtures_regresion.py`.
      El CI **no** compila el C#: enlaza ArcObjects de Desktop 10.5, que no existe en
      un runner de GitHub.
 4. `git push -u origin <rama>` y `gh pr create`. Merge desde GitHub cuando el CI
