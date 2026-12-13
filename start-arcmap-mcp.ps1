@@ -76,14 +76,26 @@ function Resolve-Python {
     # ejecuta con la 5.1 que trae Windows.
     $py = Get-Command py -ErrorAction SilentlyContinue
     if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue }
+    # El python.exe de WindowsApps es el atajo que abre la Microsoft Store, no un Python
+    # (P-11, revision 2026-12-09; install.ps1 ya lo filtraba).
+    if ($py -and $py.Source -like '*\WindowsApps\*') { $py = $null }
     if (-not $py) {
         throw "No encuentro Python 3 en el PATH. Usa install.ps1, que ademas lo busca en QGIS y en ArcGIS Pro."
     }
     # El flag -3 solo existe en el launcher py.exe, no en python.exe
-    if ($py.Name -eq "py.exe") { & $py.Source -3 -m venv $venvDir }
-    else { & $py.Source -m venv $venvDir }
+    $argsPy = if ($py.Name -eq "py.exe") { @('-3') } else { @() }
+    # El paquete mcp exige 3.10: con otro, el venv se crea y el servidor muere al importar.
+    $ver = & $py.Source @argsPy -c "import sys; print('%d.%d' % sys.version_info[:2])"
+    if ($LASTEXITCODE -ne 0 -or [version]$ver -lt [version]'3.10') {
+        throw "El Python 3 del PATH es $ver y hace falta 3.10 o mas. Usa install.ps1, que busca uno valido."
+    }
+    & $py.Source @argsPy -m venv $venvDir
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el venv en $venvDir." }
     & $venvPy -m pip install --quiet --upgrade pip
     & $venvPy -m pip install --quiet --upgrade -r (Join-Path $RepoDir "requirements.txt")
+    if ($LASTEXITCODE -ne 0) {
+        throw "pip no pudo instalar las dependencias (requirements.txt). Mira el mensaje de arriba."
+    }
     Write-Host "Entorno listo." -ForegroundColor Green
     return $venvPy
 }

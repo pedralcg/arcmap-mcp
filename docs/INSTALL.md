@@ -24,10 +24,10 @@ registra el servidor en los clientes IA detectados.
 Desde terminal es lo mismo, lanzado desde esa carpeta:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1   # clientes detectados automáticamente
-.\install.ps1 -Clientes todos                            # o los cinco, detectados o no
-.\install.ps1 -Clientes claude-desktop                   # o solo uno
-.\install.ps1 -Destino D:\herramientas\arcmap-mcp        # otra ubicación fija
+powershell -ExecutionPolicy Bypass -File .\install.ps1                                # clientes detectados
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Clientes todos                # los cinco, detectados o no
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Clientes claude-code,gemini   # los que digas
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Destino D:\herramientas\arcmap-mcp  # otra ubicación fija
 ```
 
 > Si `C:\mcp\arcmap-mcp` ya es un **clon git** (una copia de desarrollo), un ZIP no lo
@@ -158,8 +158,8 @@ Esto deja el intérprete en:
 
 **Si el instalador falla en silencio** (no hay barra ni rastro en el Add-In Manager):
 el `.esriaddin` es un ZIP — extráelo a
-`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.5\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
-(la carpeta debe contener `Config.xml` e `Install\`) y reabre ArcMap.
+`%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.x\{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}\`
+(`10.x` = tu versión de ArcMap; la carpeta debe contener `Config.xml` e `Install\`) y reabre ArcMap.
 
 > **El modo disco no se instala aparte.** `arcmap-mcp-disco.exe`, el ejecutable que usan
 > `edit_mxd_lote` y `compare_mxd` para trabajar sobre un `.mxd` sin abrirlo en ArcMap,
@@ -278,7 +278,7 @@ nº de capas. Luego `list_layers` → devuelve tus capas. Para feedback visual,
 |---|---|
 | Instalación (la fija el instalador) | `C:\mcp\arcmap-mcp` (o `-Destino`, o la carpeta del clon git) |
 | Add-in .NET (instalador) | `C:\mcp\arcmap-mcp\addin\dist\arcmap-mcp.esriaddin` |
-| Add-in instalado | `%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.5\{51f4ce63-…}\` |
+| Add-in instalado | `%USERPROFILE%\Documents\ArcGIS\AddIns\Desktop10.x\{51f4ce63-…}\` (10.x = tu versión) |
 | Log del add-in | `C:\MCP_Logs\arcmap-mcp.log` |
 | Intérprete del servidor (venv LOCAL) | `C:\Users\<USUARIO>\AppData\Local\arcmap-mcp\venv\Scripts\python.exe` |
 | Script del servidor MCP | `C:\mcp\arcmap-mcp\src\arcmap_mcp_server.py` |
@@ -338,7 +338,9 @@ porque no es intercambiable:
 | `ARCMAP_SUBPROCESS_TIMEOUT` | **server y add-in** | `1800` | Tope del resto de trabajos del runner (DDP, ambientales) |
 | `ARCMAP_EXEC_TIMEOUT_CLIENTE` | server | `ARCMAP_EXEC_TIMEOUT` + 30 | Solo si quieres fijar a mano la espera del server en `execute_arcpy` |
 | `ARCMAP_EXEC_SESION_TIMEOUT_CLIENTE` | server | 600 + `ARCMAP_EXEC_TIMEOUT` + 60 | Lo mismo con `serializar_sesion=True` |
-| `ARCMAP_PYTHON27` | add-in | `C:\Python27\ArcGIS10.5\python.exe` | Ruta del Python 2.7 del runner arcpy |
+| `ARCMAP_PYTHON27` | **server y add-in** | el de la versión de ArcMap instalada | Python 2.7 del runner arcpy (add-in) y de `audit_folder` / `export_mxd_lote` (server) |
+| `ARCMAP_ESPERA_DIBUJO` | server | `120` | Espera de los export y la captura con el mapa aún dibujando (E_PENDING): reintenta cada 3 s |
+| `ARCMAP_DISCO_EXE` | server | el del add-in instalado | `arcmap-mcp-disco.exe` de `edit_mxd_lote` / `compare_mxd`; solo para probar uno compilado a mano |
 
 Desde la 2.20.0 los timeouts son **el tope del add-in**, y el server espera cada uno un
 margen más (5 s el corto, 60 s el de geoproceso y el de fondo, 30 s el de guardar): así

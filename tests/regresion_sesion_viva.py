@@ -289,14 +289,16 @@ comprobar("graduada: sin definition query llega al maximo de la capa",
 
 # El bug de la 2.4.3: un parametro invalido NO debe dejar el renderer cambiado. Hasta la
 # 2.20.0 se miraba A OJO (T-04, revision 2026-12-09); ahora se lee el renderer con arcpy
-# sobre el snapshot, con control: un cambio VALIDO a estirado si se ve en la lectura.
+# sobre una copia de la SESION, con control: un cambio VALIDO a estirado si se ve en la lectura.
 LEER_RASTER = ("lyr = [l for l in MAP.ListLayers(mxd) if l.name == 'real_NUEVO.tif'][0]\n"
                "RESULT = [lyr.symbologyType, lyr.symbology.numClasses "
                "if lyr.symbologyType == 'RASTER_CLASSIFIED' else None]")
 
 
 def renderer_raster():
-    return res(enviar("execute_code", {"code": LEER_RASTER, "usar_documento": True})).get("result")
+    # serializar_sesion: sin él se lee el .mxd GUARDADO, donde la capa ni está.
+    return res(enviar("execute_code", {"code": LEER_RASTER, "usar_documento": True,
+                                       "serializar_sesion": True})).get("result")
 
 
 t("set_raster_symbology", {"capa": "real_NUEVO.tif", "num_clases": 3})

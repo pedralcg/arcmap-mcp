@@ -3,6 +3,99 @@
 Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es/); versionado
 [SemVer](https://semver.org/lang/es/).
 
+## [2.20.0] - 2026-12-13
+
+Una versión de arreglos, sin herramientas nuevas: sale de una revisión completa del código
+(núcleo, handlers, contrato, seguridad, publicación y pruebas). Lo más visible: los valores
+únicos sobre campos decimales ya se dibujan, y varias herramientas que respondían «ok» sin
+haber hecho lo pedido, o que dejaban el plano a medias al fallar, ya no lo hacen. El README
+estrena una sección de seguridad. 80 herramientas, como en la 2.19.0.
+
+### Corregido
+
+- **Valores únicos sobre campos decimales.** `set_unique_values_symbology` y
+  `edit_symbol(anadir_valores=...)` comparaban los valores como texto con otro formato que
+  ArcMap, y en un campo `Double` todas las entidades caían en «el resto» (gris) con la
+  respuesta en verde. Ahora los valores se escriben como los escribe ArcMap, y la respuesta
+  trae `dibujo`: cuántas entidades se dibujan con su clase, leído entidad a entidad.
+- **Bordes con estilo nulo.** `edit_symbol` leía y cambiaba el color de un borde que no se
+  dibuja (estilo nulo con un color «muerto»): la lectura decía negro y el cambio no se veía.
+- **Lo que falla ya no deja el plano a medias.** `edit_symbol`, `set_frame_clip` y
+  `set_legend` restauran lo que habían tocado si fallan a mitad (el encabezado, el recorte, la
+  fuente de la leyenda).
+- **Encuadres y lecturas con definition query o selección.** `zoom_to_layer` y `set_extent`
+  encuadran lo que deja pasar la definition query; `get_layer_info.num_features` es el total de
+  la capa (antes, sin decirlo, las seleccionadas) y las lecturas avisan cuando solo leen la
+  selección.
+- **`set_labels(por_valor=...)` sobre un campo de una tabla unida.**
+- **`replace_data_source`** comprueba también los campos de una definition query sin comillas.
+- **`replace_text`**: un cambio solo de mayúsculas (`{"KM": "km"}`) daba 0 cambios; ahora se
+  aplica. Al renombrar capas refresca las leyendas, como `rename_layer`, y un nombre que dejaría
+  la capa inalcanzable (`/`, `\`, `#`, `visible:`) se omite y se dice.
+- **`set_raster_symbology`**: `colores` o `etiquetas` mal formados eran error silencioso (rampa
+  por defecto); ahora son error. En modo `unico` la respuesta se lee del renderer y avisa de los
+  valores que no están en el ráster; con `cortes`, avisa si el máximo pasa del último.
+- **Homónimos**: `set_active_df` y los marcadores elegían el primero en silencio; ahora es error.
+- **`get_layer_info` de un ráster** da el CRS y la extensión nativos, no los del data frame.
+- **Runner arcpy**: un error de Windows con tilde perdía la salida; las rutas con tilde escritas
+  sin `u""` en `execute_arcpy` se avisan. La salida de error del proceso se espera de verdad
+  (la espera anterior volvía al instante).
+- **`export_mxd_lote`** ya no borra el plano anterior antes de tener el nuevo: si el cambio
+  falla, quedan los dos y se dice dónde.
+- **Lotes**: `edit_mxd_lote` rechaza claves desconocidas en las operaciones y no toca un `.mxd`
+  abierto en cualquier ArcMap; verifica `copy_layout_elements` y lo aplicado en otro data frame;
+  no pisa un `.bak` anterior; un `.mxd` cuyos marcos OLE no se pueden contar no se toca.
+- **`ping` responde mientras otra herramienta trabaja**: el servidor ya no se bloquea.
+- Una conexión cortada a mitad de respuesta es `puente_caido`, no un error crudo.
+
+### Cambiado
+
+- **`export_ddp`** valida sus parámetros antes de abrir el documento y **no sobrescribe** un PDF
+  sin `sobrescribir=True`, como los demás exports. Avisa de que lee el `.mxd` guardado. Exige
+  el add-in 2.20.0.
+- **Timeouts**: las variables `ARCMAP_*_TIMEOUT` las lee también el add-in, y el servidor espera
+  un margen más, así que vence primero el add-in con un error que dice qué pasó. El corto pasa
+  de 60 a 65 s en el servidor.
+- **Rutas de salida**: «`C:plano.pdf`» y «`\plano.pdf`» ya no pasan por absolutas.
+- `set_extent` con `coords` y `capa` a la vez, y `get_canvas_screenshot` con un `modo`
+  desconocido, son error. `edit_mxd_lote` y `compare_mxd` validan `timeout_por_documento`.
+- `goto_ddp_page`, `set_workspace`, `get_workspace` y `ping` describen lo que hacen de verdad.
+
+### Seguridad
+
+- **Sección nueva en el README, «Seguridad: qué protege y qué no»**: qué herramientas ejecutan
+  código, quién puede hablar con el puente y qué hacer con documentos de terceros.
+- El instalador deja la carpeta de instalación y `C:\MCP_Logs` escribibles solo por tu cuenta,
+  los administradores y SYSTEM.
+- CI con las acciones fijadas por SHA y el token en solo lectura.
+
+### Instalación
+
+- El instalador usa la carpeta **Documentos real** (redirigida a OneDrive o por directiva), elige
+  el Python 2.7 con el mismo criterio que el add-in, retira los ficheros que la versión nueva ya
+  no trae y admite varios clientes desde `INSTALAR.bat` (`-Clientes claude-code,gemini`).
+- `mcp>=1.30.0` y `--upgrade` al instalar: las dependencias se actualizan.
+- `-Desinstalar` borra los ejecutables del modo disco, y el servidor poda los de versiones
+  anteriores.
+- `start-arcmap-mcp.ps1` exige Python 3.10 o más y no confunde el atajo de la Microsoft Store.
+- `THIRD-PARTY-NOTICES.md` con la licencia de Newtonsoft.Json, también dentro del `.esriaddin`.
+- El modo disco solo escribe en stderr los ensamblados de ESRI que no resuelve (detalle de
+  @psf412 en el [PR #15](https://github.com/pedralcg/arcmap-mcp/pull/15)).
+
+### Pruebas
+
+- Contrato de cada herramienta con el puente (`tests/contrato_tools.py`): las 74 que hablan con
+  el add-in, llamadas como un cliente MCP, contra un contrato fijo. De 12 mutaciones del código,
+  antes sobrevivían 9; ahora mueren las 12.
+- CI en Windows además de Linux (Python 3.10 y 3.12), con el parseo de los `.ps1` y la
+  comprobación de que las versiones cuadran.
+- Las regresiones manuales leen sus datos de una carpeta fuera de `C:\temp`, se paran si falta
+  alguno y cuentan los bloques que se saltan.
+- Con el `.esriaddin` de esta versión instalado en ArcMap 10.5: `regresion_sesion_viva.py`
+  **585/0** sin bloques saltados y `regresion_disco.py` **50/0**. Sin ArcMap: 241 tests y 71
+  casos del runner en Python 2.7. `regresion_ddp.py` no se ha pasado en esta versión: necesita
+  un documento con atlas.
+
 ## [2.19.0] - 2026-11-30
 
 El modo disco (`edit_mxd_lote`) vuelve a funcionar en ArcMap 10.6–10.8 con el paquete publicado,

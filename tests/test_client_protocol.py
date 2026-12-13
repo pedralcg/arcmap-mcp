@@ -220,6 +220,13 @@ class TestVersionDelAddin(unittest.TestCase):
             r = cli.send(comando, servidor._con_data_frame({"capa": "c"}, "Localizador"))
             self.assertEqual(r["estado"], "addin_antiguo", comando)
 
+    def test_export_ddp_con_add_in_anterior_a_la_2200_se_niega(self):
+        """El runner de la 2.19.0 ignora 'sobrescribir' y pisaría el atlas sin avisar."""
+        r = self.cliente("2.19.0").send("export_ddp", {"salida": r"C:\t\a.pdf", "sobrescribir": False})
+        self.assertEqual(r["estado"], "addin_antiguo")
+        self.assertTrue(self.cliente("2.20.0").send("export_ddp", {"salida": r"C:\t\a.pdf",
+                                                                   "sobrescribir": False})["ok"])
+
     def test_la_tabla_solo_nombra_parametros_que_existen(self):
         """Una errata en la tabla dejaría pasar justo lo que tenía que frenar."""
         import ast
@@ -1579,6 +1586,12 @@ class TestEditMxdLote(unittest.TestCase):
         self.assertIn("open_mxd", r["documentos"][0]["error"])
         lanzar.assert_not_called()
 
+    def test_sin_poder_contar_los_ole_no_se_toca(self):
+        """N-09: None era «cero marcos» y el .mxd se guardaba desde fuera."""
+        r, lanzar, _ = self._lote(n_ole=None)
+        self.assertIn("no se pudieron contar", r["documentos"][0]["error"])
+        lanzar.assert_not_called()
+
     def test_el_documento_abierto_en_arcmap_no_se_toca(self):
         r, lanzar, _ = self._lote(arcmap=True, primero_abierto=True)
         self.assertIn("documento abierto", r["documentos"][0]["error"])
@@ -1813,6 +1826,12 @@ class TestExportMxdLoteMarcosOle(_LoteFalso, unittest.TestCase):
         self.assertIn("ArcMap cerrado", doc["error"])
         self.assertEqual(r["resumen"]["fallidos"], 1)
         self.assertFalse(r["ok"])
+
+    def test_sin_poder_contarlos_con_arcmap_abierto_tampoco_se_lanza(self):
+        """N-09: None pasaba como «sin OLE» y se lanzaba el arcpy de fuera."""
+        r, lanzar, _ = self._lote(None, True)
+        lanzar.assert_not_called()
+        self.assertIn("no se pudieron contar", r["documentos"][0]["error"])
 
     def test_con_arcmap_cerrado_se_exporta_como_siempre(self):
         r, lanzar, _ = self._lote(2, False)

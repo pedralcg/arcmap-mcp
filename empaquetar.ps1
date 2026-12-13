@@ -1,12 +1,15 @@
 ﻿<#
 .SYNOPSIS
-    Genera el ZIP de distribucion, identico al que produce "Code > Download ZIP"
-    de GitHub, para probar la instalacion en otro equipo SIN publicar nada.
+    Genera un ZIP de distribucion equivalente al de "Code > Download ZIP" de GitHub,
+    para probar la instalacion en otro equipo SIN publicar nada.
 
 .DESCRIPTION
-    Copia el arbol del repo excluyendo lo que no se publica (.git, legacy/,
-    PENDIENTE.local.md, addin/tools/, artefactos de build) y lo comprime bajo una
-    carpeta raiz con el nombre del proyecto, como hace GitHub. El resultado se
+    Copia los ficheros VERSIONADOS del repo (git ls-files: lo que GitHub serviria, sin
+    lo que este sin seguir en la copia de trabajo) excluyendo lo que no se publica
+    (legacy/, PENDIENTE.local.md, addin/tools/, artefactos de build) y lo comprime bajo
+    una carpeta raiz con el nombre del proyecto, como hace GitHub. Diferencia que queda:
+    los saltos de linea son los de esta copia de trabajo (CRLF), y GitHub sirve LF salvo
+    en .bat/.cmd; los .ps1 parsean igual con los dos (P-10, revision 2026-12-09). El resultado se
     lleva al equipo de prueba por Drive, red o USB, se desbloquea y se extrae.
 
     Sirve para iterar tantas veces como haga falta: cada correccion, un ZIP nuevo.
@@ -33,7 +36,7 @@ $Repo = $PSScriptRoot
 
 # Mismo criterio que .gitignore: lo que no va al repo publico tampoco va al ZIP.
 $Excluidos = @(
-    '.git', '.github', 'legacy', 'PENDIENTE.local.md',
+    '.git', 'legacy', 'PENDIENTE.local.md',
     'bin', 'obj', '__pycache__', '.venv', '.env'
 )
 $RutasExcluidas = @(
@@ -93,10 +96,26 @@ $stage = Join-Path ([System.IO.Path]::GetTempPath()) "arcmap-mcp-pack\$nombre"
 Remove-Item (Split-Path $stage -Parent) -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 
+# Solo lo versionado: un fichero suelto sin seguir no debe viajar en un paquete que dice
+# ser el del repo. Sin git (una copia descargada), todo lo que no este excluido.
+$versionados = $null
+if ((Test-Path (Join-Path $Repo '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $versionados = @{}
+    # Rutas con tilde: sin quotepath=false git las escapa en octal, y la consola de
+    # PowerShell 5.1 las leeria en la codepage OEM.
+    $codificacion = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    try {
+        git -C $Repo -c core.quotepath=false ls-files | ForEach-Object { $versionados[$_.Replace('/', '\').ToLower()] = $true }
+    } finally { [Console]::OutputEncoding = $codificacion }
+}
+
 $copiados = 0
 Get-ChildItem $Repo -Recurse -File | ForEach-Object {
     $rel = $_.FullName.Substring($Repo.Length + 1)
     if (Test-Excluido $rel) { return }
+    # addin\dist\*.esriaddin esta versionado; lo que no lo este, fuera.
+    if ($versionados -and -not $versionados.ContainsKey($rel.ToLower())) { return }
     $destinoFichero = Join-Path $stage $rel
     $dir = Split-Path $destinoFichero -Parent
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }

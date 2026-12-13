@@ -275,8 +275,11 @@ namespace ArcmapMcp.AddIn
                             // justo cuando hay algo atascado cuando hace falta saber QUÉ.
                             // Se responde sin tocar el STA (que puede ser lo atascado),
                             // así que esta rama contesta siempre y al instante.
-                            double seg = SegundosOcupado();
-                            string cual = _comandoEnCurso ?? "desconocido";
+                            // Entre poner a cero los ticks y soltar el gate hay un instante en el
+                            // que se leía «-1 s atendiendo 'desconocido'» (N-12, revisión
+                            // 2026-12-09): es un comando que está terminando.
+                            double seg = Math.Max(0, SegundosOcupado());
+                            string cual = _comandoEnCurso ?? "un comando que está terminando";
                             if (esPing)
                             {
                                 var estado = new JObject

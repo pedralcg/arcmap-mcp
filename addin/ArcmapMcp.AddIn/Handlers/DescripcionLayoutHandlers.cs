@@ -153,7 +153,8 @@ namespace ArcmapMcp.AddIn.Handlers
                 // intersecciones es el estilo «cruces» de ArcMap; si no, solo marcas en el borde.
                 Poner(c, "lineas", () => Linea(g.LineSymbol));
                 Poner(c, "marca_interseccion", () => Marcador(g.TickMarkSymbol));
-                c["estilo"] = g.LineSymbol != null ? "lineas" : g.TickMarkSymbol != null ? "cruces" : "solo_marcas";
+                // Dentro de Poner (H-15): fuera, si lanzaba, se perdían TODAS las cuadrículas del marco.
+                Poner(c, "estilo", () => g.LineSymbol != null ? "lineas" : g.TickMarkSymbol != null ? "cruces" : "solo_marcas");
                 Poner(c, "marcas_borde", () =>
                 {
                     var m = new JObject { ["longitud"] = R(g.TickLength) };
@@ -258,7 +259,9 @@ namespace ArcmapMcp.AddIn.Handlers
                 Poner(r, "vectorial", () => pe2.IsVector);
                 Poner(r, "tamano_px", () =>
                 {
-                    // QueryIntrinsicSize da puntos a 72 por pulgada; el mapa de bits está a 96.
+                    // QueryIntrinsicSize da puntos a 72 por pulgada y aquí se pasan a 96 ppp. Con una
+                    // imagen guardada a otra resolución no coincide con los píxeles reales: para
+                    // esos, extract_picture (ancho_px/alto_px), que los mide (H-15).
                     double ancho = 0, alto = 0;
                     pe2.QueryIntrinsicSize(ref ancho, ref alto);
                     return new JArray((int)Math.Round(ancho * 96 / 72), (int)Math.Round(alto * 96 / 72));

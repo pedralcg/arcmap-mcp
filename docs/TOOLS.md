@@ -6,7 +6,7 @@
 > planos (Data Driven Pages)—, no para replicar toda la API.
 
 **80 herramientas** sobre ArcMap 10.5. **58 están cubiertas por la regresión en sesión
-viva** (`tests/regresion_sesion_viva.py`, 539 comprobaciones); el resto se ha ejercitado a
+viva** (`tests/regresion_sesion_viva.py`, 585 comprobaciones); el resto se ha ejercitado a
 mano en trabajo real, pero **no automáticamente**. El README, en «Herramientas MCP», explica
 por qué la distinción importa.
 

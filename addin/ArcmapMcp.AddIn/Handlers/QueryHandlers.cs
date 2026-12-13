@@ -438,8 +438,23 @@ namespace ArcmapMcp.AddIn.Handlers
             }
             else
             {
-                // Capas no vectoriales (ráster, TIN...): CRS y extent del propio dataset.
-                gds = lyr as IGeoDataset;
+                // Capas no vectoriales (ráster, TIN...): CRS y extent del propio dataset. La capa
+                // ráster como IGeoDataset puede dar los del data frame (proyección al vuelo); el
+                // RasterDataset da los nativos, como la feature class en las vectoriales (H-15).
+                gds = null;
+                ESRI.ArcGIS.Carto.IRasterLayer rl = lyr as ESRI.ArcGIS.Carto.IRasterLayer;
+                if (rl != null)
+                {
+                    try
+                    {
+                        ESRI.ArcGIS.DataSourcesRaster.IRaster2 r2 = rl.Raster as ESRI.ArcGIS.DataSourcesRaster.IRaster2;
+                        if (r2 != null)
+                            gds = r2.RasterDataset as IGeoDataset;
+                    }
+                    catch { /* fuente rota: abajo, lo que dé la capa */ }
+                }
+                if (gds == null)
+                    gds = lyr as IGeoDataset;
             }
 
             if (gds != null)

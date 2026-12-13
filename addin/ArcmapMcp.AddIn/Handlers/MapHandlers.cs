@@ -475,6 +475,9 @@ namespace ArcmapMcp.AddIn.Handlers
             Documento doc;
             IMap map = FocusMap(out doc);
 
+            // Con los dos ganaba `coords` en silencio, pese al «indica UNO» (C-12).
+            if (Parametros.Dado(parameters["coords"]) && !string.IsNullOrEmpty(capa))
+                throw new ArgumentException("Indica 'coords' O 'capa', no los dos.");
             IEnvelope ext;
             if (coords != null)
             {

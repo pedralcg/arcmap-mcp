@@ -57,7 +57,8 @@ namespace ArcmapMcp.AddIn.Handlers
             string nombreCapa = (string)parameters["capa"];
             if (!string.IsNullOrEmpty(nombreCapa))
             {
-                map = MapHandlers.FocusMap(out doc);
+                // 'data_frame' (interno): la verificación del modo disco lee la capa en su marco (N-08).
+                map = MapHandlers.MapaPedido(parameters, out doc);
                 IRasterLayer rl = MapHandlers.FindLayer(map, nombreCapa) as IRasterLayer;
                 if (rl != null)
                     return EditarRaster(parameters, rl, map, doc);
@@ -598,7 +599,8 @@ namespace ArcmapMcp.AddIn.Handlers
             string capa = (string)parameters["capa"];
             if (string.IsNullOrEmpty(capa))
                 throw new ArgumentException("Indica 'capa' (nombre en la TOC, o ruta 'Grupo/Capa').");
-            map = MapHandlers.FocusMap(out doc);
+            // Sin 'data_frame', el activo, como siempre; con él, el marco pedido sin activarlo.
+            map = MapHandlers.MapaPedido(parameters, out doc);
             ILayer lyr = MapHandlers.FindLayer(map, capa);
             IGeoFeatureLayer gfl = lyr as IGeoFeatureLayer;
             if (gfl == null)

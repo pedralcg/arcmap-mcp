@@ -106,6 +106,10 @@ namespace ArcmapMcp.AddIn.Handlers
             if (pe.SavePictureInDocument)
                 r["aviso"] = "Imagen incrustada: ArcMap la guarda como BMP de 24 bits, sin transparencia, aunque el"
                     + " original fuera un PNG con alfa. El fondo sale opaco.";
+            else
+                // Enlazada también sale opaca: se extrae lo que dibuja ArcMap, no el fichero (H-15).
+                r["aviso"] = "Imagen enlazada: se extrae como la dibuja ArcMap, opaca aunque el fichero enlazado"
+                    + " tenga transparencia. Si la necesitas, copia el original de 'fuente'.";
             return Protocol.Result(r);
         }
 

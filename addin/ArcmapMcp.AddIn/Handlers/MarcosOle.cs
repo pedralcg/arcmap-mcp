@@ -50,13 +50,19 @@ namespace ArcmapMcp.AddIn.Handlers
             while ((e = gc.Next()) != null)
                 lista.Add(e);
             foreach (IElement el in lista)
-            {
-                Anotar(el, donde, ancho, alto, salida);
-                IGroupElement g = el as IGroupElement;
-                if (g != null)
-                    for (int i = 0; i < g.ElementCount; i++)
-                        Anotar(g.get_Element(i), donde + " (dentro de un grupo)", ancho, alto, salida);
-            }
+                RecorrerElemento(el, donde, ancho, alto, salida);
+        }
+
+        /// <summary>A cualquier profundidad: antes se bajaba un solo nivel, y un marco OLE en un
+        /// grupo dentro de otro grupo no se veía (N-09, revisión 2026-12-09).</summary>
+        private static void RecorrerElemento(IElement el, string donde, double ancho, double alto, JArray salida)
+        {
+            Anotar(el, donde, ancho, alto, salida);
+            IGroupElement g = el as IGroupElement;
+            if (g != null)
+                for (int i = 0; i < g.ElementCount; i++)
+                    RecorrerElemento(g.get_Element(i), donde.EndsWith(" (dentro de un grupo)") ? donde
+                                     : donde + " (dentro de un grupo)", ancho, alto, salida);
         }
 
         private static void Anotar(IElement el, string donde, double ancho, double alto, JArray salida)

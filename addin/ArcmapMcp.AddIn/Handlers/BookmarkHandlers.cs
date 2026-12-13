@@ -130,17 +130,28 @@ namespace ArcmapMcp.AddIn.Handlers
             });
         }
 
+        /// <summary>El marcador con ese nombre, null si no hay ninguno y error si hay varios: el
+        /// add-in no los duplica, pero ArcMap sí deja, y antes se tomaba el primero en silencio
+        /// (H-12, revisión 2026-12-09).</summary>
         private static ISpatialBookmark Buscar(IMapBookmarks marcadores, string nombre)
         {
             IEnumSpatialBookmark e = marcadores.Bookmarks;
             e.Reset();
-            ISpatialBookmark bm;
+            ISpatialBookmark bm, encontrado = null;
+            int iguales = 0;
             while ((bm = e.Next()) != null)
             {
                 if (string.Equals(bm.Name, nombre, StringComparison.OrdinalIgnoreCase))
-                    return bm;
+                {
+                    iguales++;
+                    if (encontrado == null)
+                        encontrado = bm;
+                }
             }
-            return null;
+            if (iguales > 1)
+                throw new ArgumentException("Hay " + iguales + " marcadores llamados '" + nombre + "' y no se elige"
+                    + " por ti: renombra o borra los sobrantes en ArcMap (Marcadores > Administrar) y repite.");
+            return encontrado;
         }
 
         private static bool QuitarSiExiste(IMapBookmarks marcadores, string nombre)

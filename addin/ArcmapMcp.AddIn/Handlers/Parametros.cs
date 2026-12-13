@@ -158,7 +158,13 @@ namespace ArcmapMcp.AddIn.Handlers
             if (string.IsNullOrEmpty(salida))
                 throw new ArgumentException("Indica '" + nombre + "' (ruta del archivo de destino).");
             salida = salida.Trim();
-            if (!Path.IsPathRooted(salida))
+            // IsPathRooted da por buenas «C:plano.pdf» y «\plano.pdf», que son relativas a la
+            // unidad o a su directorio actual: lo mismo que se quería evitar (C-10, revisión
+            // 2026-12-09). Absoluta = «X:\...» o «\\servidor\...».
+            bool absoluta = salida.Length >= 3 && char.IsLetter(salida[0]) && salida[1] == ':'
+                            && (salida[2] == '\\' || salida[2] == '/')
+                            || salida.StartsWith(@"\\") || salida.StartsWith("//");
+            if (!absoluta)
                 throw new ArgumentException("'" + nombre + "' debe ser una ruta ABSOLUTA (ej. "
                     + @"D:\salidas\plano" + extensiones[0] + "). Recibido: " + salida);
 

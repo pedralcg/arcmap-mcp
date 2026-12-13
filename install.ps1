@@ -43,7 +43,9 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('auto', 'claude-code', 'claude-desktop', 'gemini', 'antigravity', 'opencode', 'todos', 'ninguno')]
+    # Sin ValidateSet: desde INSTALAR.bat (powershell -File) «-Clientes a,b» llega como UNA
+    # cadena y el ValidateSet la rechazaba; «-Clientes a b» perdia el segundo en silencio
+    # (P-05, revision 2026-12-09). Se parte por comas y se valida abajo.
     [string[]] $Clientes = @('auto'),
     [switch] $SoloVerificar,
     [switch] $Desinstalar,
@@ -54,6 +56,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ClientesValidos = @('auto', 'claude-code', 'claude-desktop', 'gemini', 'antigravity', 'opencode', 'todos', 'ninguno')
+$Clientes = @($Clientes | ForEach-Object { $_ -split '[,;\s]+' } | Where-Object { $_ } | ForEach-Object { $_.ToLower() })
+$clientesMalos = @($Clientes | Where-Object { $ClientesValidos -notcontains $_ })
+if ($clientesMalos) {
+    Write-Host ("Cliente(s) desconocido(s): " + ($clientesMalos -join ', ') + ". Valen: " + ($ClientesValidos -join ', ')) -ForegroundColor Red
+    exit 1
+}
 # Carpeta desde la que se EJECUTA el instalador (el ZIP extraido o el clon git).
 $Origen = $PSScriptRoot
 <# Ubicacion fija de la instalacion. Los clientes IA guardan la ruta del servidor,
@@ -371,6 +380,21 @@ function Resolve-Instalacion {
     Get-ChildItem $Origen -Force | ForEach-Object {
         Copy-Item $_.FullName $InstalacionFija -Recurse -Force
     }
+    # Copiar encima dejaba los ficheros que la version nueva ya no trae: un .py borrado
+    # seguia en src\ (P-06, revision 2026-12-09). Solo en las carpetas del paquete: lo que
+    # haya en la raiz (.env, configuraciones) es del usuario y no se toca.
+    foreach ($sub in @('src', 'tests', 'docs', 'addin')) {
+        $de = Join-Path $Origen $sub
+        $en = Join-Path $InstalacionFija $sub
+        if (-not ((Test-Path $de) -and (Test-Path $en))) { continue }
+        $traidos = @{}
+        Get-ChildItem $de -Recurse -File -Force | ForEach-Object { $traidos[$_.FullName.Substring($de.Length).ToLower()] = $true }
+        Get-ChildItem $en -Recurse -File -Force | Where-Object { -not $traidos.ContainsKey($_.FullName.Substring($en.Length).ToLower()) } |
+            ForEach-Object {
+                Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
+                Write-Info "Ya no viene en esta version, retirado: $($_.FullName.Substring($InstalacionFija.Length + 1))"
+            }
+    }
     Write-Ok "arcmap-mcp queda instalado en $InstalacionFija"
     Protect-Carpeta $InstalacionFija
     Write-Info "La carpeta donde descomprimiste el ZIP ya no hace falta: puedes borrarla."
@@ -466,9 +490,8 @@ function Install-AddIn {
         Write-Info  'El manifiesto declara <Target version="10.5"> y la DLL enlaza ensamblados ESRI 10.5,'
         Write-Info  'asi que en esta version ArcMap no lo cargaria (y no explica por que).'
         Write-Info  'Para usarlo aqui hay que RECOMPILAR el add-in contra tu version:'
-        Write-Info  '  1) cambia el <Target> de addin\ArcmapMcp.AddIn\Config.xml,'
-        Write-Info  '  2) apunta las referencias del .csproj a tus ensamblados ESRI,'
-        Write-Info  '  3) ejecuta addin\build.ps1 y repite este instalador.'
+        Write-Info  ('  addin\build.ps1 -ArcGISVersion ' + $ArcMap.Version + ' (necesita el dotnet CLI), y repite este instalador.')
+        Write-Info  '  Esa version no esta probada: puede no cargar.'
         Write-Info  'El servidor MCP y el registro en los clientes IA si se han preparado.'
         return
     }
@@ -552,6 +575,17 @@ function Remove-RestosLocales {
     $padre = 'HKCU:\Software\pedralcg'
     if ((Test-Path $padre) -and -not (Get-ChildItem $padre -ErrorAction SilentlyContinue)) {
         Remove-Item $padre -Force -ErrorAction SilentlyContinue
+    }
+
+    # El .exe del modo disco que el servidor extrae del .esriaddin, una carpeta por version
+    # instalada (P-04, revision 2026-12-09): no lo borraba nadie.
+    $disco = Join-Path $env:LOCALAPPDATA 'arcmap-mcp\disco'
+    if (Test-Path $disco) {
+        try {
+            Remove-Item $disco -Recurse -Force -ErrorAction Stop
+            Write-Ok "Ejecutables del modo disco eliminados: $disco"
+        }
+        catch { Write-Aviso "No se pudo borrar $disco (¿un lote en marcha?): $($_.Exception.Message)" }
     }
 
     $runner = Join-Path $env:TEMP 'arcmap-mcp'
@@ -700,7 +734,7 @@ function Get-BloqueServidor {
    una descarga de GitHub (que se llama `<repo>-main`), o algo en Temp. Al borrar esa
    carpeta la config queda apuntando al vacio, el servidor arranca y muere al instante, y
    el sintoma no aparece hasta la SIGUIENTE sesion, como `CONNECTION_CLOSED`, lejisimos de
-   su causa. Paso el 2026-08-27 en Torre. Se avisa una sola vez. #>
+   su causa. Ya ha pasado. Se avisa una sola vez. #>
 $script:AvisoEfimeroDado = $false
 function Test-RepoEfimero {
     if ($script:AvisoEfimeroDado) { return }
