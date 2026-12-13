@@ -6,6 +6,7 @@ using ESRI.ArcGIS.ArcMapUI;
 using ESRI.ArcGIS.Carto;
 using ESRI.ArcGIS.Display;
 using ESRI.ArcGIS.esriSystem;
+using ESRI.ArcGIS.Geodatabase;
 using ESRI.ArcGIS.Geometry;
 using Newtonsoft.Json.Linq;
 
@@ -94,13 +95,17 @@ namespace ArcmapMcp.AddIn.Handlers
             JObject antes = Estado(gfl, null);
             IFeatureRenderer fr = gfl.Renderer;
             if (anadir != null)
-                AnadirValores(fr as IUniqueValueRenderer, categoria, anadir);
+                AnadirValores(fr as IUniqueValueRenderer, categoria, anadir, rota ? null : gfl);
             if (encabezado != null)
                 PonerEncabezado(fr as ILegendInfo, encabezado);
             if (!c.AlgoQueCambiar && nuevaEtiqueta == null)
             {
                 MapHandlers.NotificarCambioContenido(map, doc);
-                return Protocol.Result(ConAvisoDeRota(Estado(gfl, antes), rota));
+                JObject estado = ConAvisoDeRota(Estado(gfl, antes), rota);
+                // Lo que ArcMap dibuja con los valores añadidos, no lo que se escribió (H-06).
+                if (anadir != null && !rota)
+                    UniqueValuesHandlers.AnadirComprobacionDibujo(estado, gfl, gfl.Renderer);
+                return Protocol.Result(estado);
             }
 
             ISimpleRenderer simple = fr as ISimpleRenderer;
@@ -231,7 +236,7 @@ namespace ArcmapMcp.AddIn.Handlers
         /// se dibujan con su símbolo y salen bajo su etiqueta, sin tocar el resto. Es lo de
         /// «todo lo de año 0 → Sin actuación programada» de una serie de montes (2026-10-06).
         /// </summary>
-        private static void AnadirValores(IUniqueValueRenderer uvr, string categoria, JArray anadir)
+        private static void AnadirValores(IUniqueValueRenderer uvr, string categoria, JArray anadir, ILayer lyr)
         {
             if (uvr == null)
                 throw new ArgumentException("'anadir_valores' es para capas por valores únicos.");
@@ -244,16 +249,25 @@ namespace ArcmapMcp.AddIn.Handlers
                     ? "No hay ninguna categoría '" + categoria + "'. Categorías (valor = etiqueta): "
                       + string.Join(" | ", clases.ConvertAll(k => k.Valor + " = " + k.Etiqueta))
                     : "'" + categoria + "' casa con " + objetivo.Count + " clases: usa su VALOR.");
-            foreach (JToken t in anadir)
+            // Como texto de ArcMap, según el tipo de cada campo: un 0.5 en un Double se
+            // escribe «0,5» en un Windows en español, o no casa (H-06). Con la capa rota no
+            // se conocen los tipos y se escribe tal cual.
+            var tipos = new List<esriFieldType?>();
+            IFields campos = null;
+            try { campos = lyr != null ? QueryHandlers.CamposDeCapa(lyr) : null; } catch { }
+            for (int i = 0; i < uvr.FieldCount; i++)
+                tipos.Add(campos != null ? ValoresArcMap.TipoDe(campos, uvr.get_Field(i)) : null);
+            string delim = uvr.FieldCount > 1 ? uvr.FieldDelimiter : null;
+            var textos = anadir.Select(t => ValoresArcMap.PedidoCombinado(t, tipos, delim)).ToList();
+            foreach (string v in textos)
             {
-                string v = Convert.ToString(((JValue)t).Value, CultureInfo.InvariantCulture);
                 Clase duena = clases.Find(k => k.Valor == v || k.Agrupados.Contains(v));
                 if (duena != null)
                     throw new ArgumentException("El valor '" + v + "' ya está en la clase '" + duena.Etiqueta + "'. Un valor"
                         + " va en una sola clase: si es una clase propia, quítala antes con edit_symbol(quitar=True).");
             }
-            foreach (JToken t in anadir)
-                uvr.AddReferenceValue(Convert.ToString(((JValue)t).Value, CultureInfo.InvariantCulture), objetivo[0].Valor);
+            foreach (string v in textos)
+                uvr.AddReferenceValue(v, objetivo[0].Valor);
         }
 
         /// <summary>
@@ -608,6 +622,8 @@ namespace ArcmapMcp.AddIn.Handlers
                 if (c.ColorBorde != null || c.GrosorBorde != null || c.Patron != null)
                 {
                     ILineSymbol borde = relleno.Outline ?? new SimpleLineSymbolClass();
+                    if (c.Patron == null && (c.ColorBorde != null || c.GrosorBorde != null))
+                        HacerVisible(borde);
                     if (c.Patron != null) borde = ConPatron(borde, c.Patron);
                     if (c.ColorBorde != null) borde.Color = c.ColorBorde;
                     if (c.GrosorBorde != null) borde.Width = c.GrosorBorde.Value;
@@ -621,6 +637,8 @@ namespace ArcmapMcp.AddIn.Handlers
                     linea = ConPatron(linea, c.Patron);
                     sym = (ISymbol)linea;
                 }
+                else if (c.ColorBorde != null || c.GrosorBorde != null)
+                    HacerVisible(linea);
                 if (c.ColorBorde != null) linea.Color = c.ColorBorde;
                 if (c.GrosorBorde != null) linea.Width = c.GrosorBorde.Value;
             }
@@ -954,6 +972,28 @@ namespace ArcmapMcp.AddIn.Handlers
             return r;
         }
 
+        /// <summary>Una línea que no pinta: color nulo, o una línea simple con estilo nulo
+        /// (esriSLSNull), cuyo Color es un valor muerto. El simétrico del relleno «Hollow»
+        /// (H-05, revisión 2026-12-09): el add-in mismo fabrica esos bordes en los ráster.</summary>
+        internal static bool LineaNula(ILineSymbol linea)
+        {
+            if (linea == null)
+                return true;
+            ISimpleLineSymbol simple = linea as ISimpleLineSymbol;
+            if (simple != null && simple.Style == esriSimpleLineStyle.esriSLSNull)
+                return true;
+            return linea.Color == null || linea.Color.NullColor;
+        }
+
+        /// <summary>Pedir color o grosor de borde es pedir que se vea: una línea simple con
+        /// estilo nulo pasa a continua. Antes respondía ok y el borde seguía sin dibujarse.</summary>
+        private static void HacerVisible(ILineSymbol linea)
+        {
+            ISimpleLineSymbol simple = linea as ISimpleLineSymbol;
+            if (simple != null && simple.Style == esriSimpleLineStyle.esriSLSNull)
+                simple.Style = esriSimpleLineStyle.esriSLSSolid;
+        }
+
         /// <summary>Un relleno que no pinta: color nulo, o un relleno simple con el estilo
         /// «Hollow» (Style = esriSFSNull), cuyo Color es un valor muerto.</summary>
         private static bool RellenoHueco(IFillSymbol relleno)
@@ -984,9 +1024,11 @@ namespace ArcmapMcp.AddIn.Handlers
                 d["color_relleno"] = hueco ? null : Parametros.Hex(relleno.Color);
                 d["sin_relleno"] = hueco;
                 ILineSymbol borde = relleno.Outline;
-                d["color_borde"] = borde != null ? Parametros.Hex(borde.Color) : null;
-                d["grosor_borde"] = borde != null ? borde.Width : 0.0;
-                if (borde != null)
+                bool sinBorde = LineaNula(borde);
+                d["color_borde"] = sinBorde ? null : Parametros.Hex(borde.Color);
+                d["grosor_borde"] = sinBorde ? 0.0 : borde.Width;
+                d["sin_borde"] = sinBorde;
+                if (!sinBorde)
                     d["patron_borde"] = PatronDe(borde);
                 int capasBorde = CapasDe(borde as ISymbol);
                 if (capasBorde > 0)
@@ -1003,9 +1045,12 @@ namespace ArcmapMcp.AddIn.Handlers
             }
             else if (linea != null)
             {
-                d["color_borde"] = Parametros.Hex(linea.Color);
+                bool nula = LineaNula(linea);
+                d["color_borde"] = nula ? null : Parametros.Hex(linea.Color);
                 d["grosor_borde"] = linea.Width;
                 d["patron_linea"] = PatronDe(linea);
+                if (nula)
+                    d["sin_linea"] = true;
             }
             else if (marca != null)
             {

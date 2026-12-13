@@ -1933,6 +1933,53 @@ r = resultado_de(t("run_geoprocessing_fuera", {"tool": "arcpy.management.GetCoun
           nota="(prefijo arcpy. fuera)"))
 comprobar("gp fuera: prefijo arcpy. cuenta las 24", r.get("salidas") == ["24"], str(r)[:110])
 
+# --- 2.20.0, sesion 1: valores unicos sobre un campo decimal (H-06) y borde nulo (H-05) ---
+# Control: con la 2.19.0 `resto` deja las 24 entidades en el gris del resto y no hay `dibujo`;
+# la clase pedida como numero JSON se escribia "548784.73" y no casaba con ninguna. El borde
+# con estilo nulo se leia con su color negro y `color_borde` respondia ok sin dibujarse.
+sys.stdout.write("--- 2.20.0: valores unicos con decimales y borde nulo ---" + chr(10))
+t("add_layer", {"fuente": VEC, "nombre": "regresion_decimal"})
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie", "resto": "Resto"},
+                   nota="(Double con decimales y resto)"))
+dib = r.get("dibujo") or {}
+comprobar("uv decimal + resto: ArcMap casa las 24 con su clase",
+          dib.get("con_su_clase") == 24 and dib.get("en_resto") == 0, str(dib))
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie", "resto": "Resto",
+                    "clases": [{"valores": [548784.73], "etiqueta": "num"},
+                               {"valores": ["462160,632", "223469.308"], "etiqueta": "txt"}]},
+                   nota="(clases por numero JSON, texto con coma y con punto)"))
+dib = r.get("dibujo") or {}
+comprobar("uv decimal: clases por numero, coma o punto casan (3 con clase, 21 al resto)",
+          dib.get("con_su_clase") == 3 and dib.get("en_resto") == 21, str(dib))
+r = resultado_de(t("edit_symbol", {"capa": "regresion_decimal", "categoria": "num",
+                                   "anadir_valores": [582033.61]},
+                   nota="(anadir_valores con un decimal)"))
+dib = r.get("dibujo") or {}
+comprobar("edit_symbol anadir_valores decimal: 4 con clase", dib.get("con_su_clase") == 4, str(dib))
+r = resultado_de(t("set_unique_values_symbology",
+                   {"capa": "regresion_decimal", "campo": "Superficie"}, nota="(camino simple)"))
+vals = r.get("valores") or []
+comprobar("uv decimal simple: ordenado como numero y las 24 dibujadas",
+          len(vals) == 24 and (r.get("dibujo") or {}).get("con_su_clase") == 24
+          and vals[:2] == ["223469,308", "462160,632"] and vals[-1] == "86647873,37", str(vals[:3]))
+t("remove_layer", {"capa": "regresion_decimal"})
+
+LYR_BORDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
+                         "borde_nulo_color_negro.lyr")
+t("add_layer", {"fuente": LYR_BORDE, "nombre": "regresion_borde"})
+clase = ((resultado_de(t("edit_symbol", {"capa": "regresion_borde"}, nota="(lectura)")) or {})
+         .get("clases") or [{}])[0]
+comprobar("edit_symbol lee el borde esriSLSNull de color vivo como sin_borde",
+          clase.get("sin_borde") is True and clase.get("color_borde") is None, str(clase))
+clase = ((resultado_de(t("edit_symbol", {"capa": "regresion_borde", "color_borde": "#FF0000"},
+                         nota="(color sobre el borde nulo)")) or {}).get("clases") or [{}])[0]
+comprobar("edit_symbol: un color sobre el borde nulo lo hace continuo",
+          clase.get("sin_borde") is False and clase.get("color_borde") == "#FF0000"
+          and clase.get("patron_borde") == "continua", str(clase))
+t("remove_layer", {"capa": "regresion_borde"})
+
 sys.stdout.write("--- limpieza ---" + chr(10))
 t("remove_layer", {"capa": "real_NUEVO.tif"})
 t("remove_layer", {"capa": NOMBRE_VEC})

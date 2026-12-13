@@ -113,13 +113,15 @@ namespace ArcmapMcp.AddIn.Handlers
             foreach (string v in valores)
                 lista.Add(v);
 
-            return Protocol.Result(new JObject
+            var res = new JObject
             {
                 ["capa"] = gfl.Name,
                 ["campo"] = campo,
                 ["num_categorias"] = valores.Count,
                 ["valores"] = lista,
-            });
+            };
+            AnadirComprobacionDibujo(res, encontrada, gfl.Renderer);
+            return Protocol.Result(res);
         }
 
         /// <summary>
@@ -151,11 +153,12 @@ namespace ArcmapMcp.AddIn.Handlers
                 if (campos0.FindField(c) < 0)
                     throw new ArgumentException("Campo no encontrado en la capa '" + capa + "': " + c
                         + ". Disponibles: " + NombresDeCampos(campos0));
+            List<esriFieldType?> tipos = campos.Select(c => ValoresArcMap.TipoDe(campos0, c)).ToList();
 
             // Los valores que hay en los datos: para el modo automático son las clases; con
             // clases explícitas, sirven para decir qué se queda sin clase.
             bool excedeTope;
-            List<string> enDatos = ValoresCombinados(encontrada, campos, delim, out excedeTope);
+            List<string> enDatos = ValoresCombinados(encontrada, campos, tipos, delim, out excedeTope);
 
             esriGeometryType shp = gfl.FeatureClass.ShapeType;
             double tam = LeerDouble(parameters["tamano"],
@@ -173,9 +176,11 @@ namespace ArcmapMcp.AddIn.Handlers
                     if (o == null || !Parametros.Dado(o["valores"]))
                         throw new ArgumentException("Cada clase es {\"valores\": [...], \"etiqueta\": ..., \"color\": ...}.");
                     JArray vs = o["valores"] as JArray;
+                    // Como texto de ArcMap: 548784.73 en un Double se escribe «548784,73» en
+                    // un Windows en español, o no casa con ninguna entidad (H-06).
                     List<string> valores = vs != null
-                        ? vs.Select(v => Convert.ToString(((JValue)v).Value, CultureInfo.InvariantCulture)).ToList()
-                        : new List<string> { Convert.ToString(((JValue)o["valores"]).Value, CultureInfo.InvariantCulture) };
+                        ? vs.Select(v => ValoresArcMap.PedidoCombinado(v, tipos, delim)).ToList()
+                        : new List<string> { ValoresArcMap.PedidoCombinado(o["valores"], tipos, delim) };
                     if (valores.Count == 0)
                         throw new ArgumentException("Una clase sin 'valores'.");
                     foreach (string v in valores)
@@ -260,7 +265,39 @@ namespace ArcmapMcp.AddIn.Handlers
                         + (leido.UseDefaultSymbol ? "van a «" + leido.DefaultLabel + "»." : "NO se dibujan (pasa 'resto' para darles una).");
                 r["clases_sin_entidades"] = new JArray(cubiertos.Where(v => !enDatos.Contains(v)).ToArray());
             }
+            AnadirComprobacionDibujo(r, encontrada, gfl.Renderer);
             return Protocol.Result(r);
+        }
+
+        /// <summary>Tope de entidades que se pasan por SymbolByFeature para comprobar el dibujo.</summary>
+        private const int TopeComprobacion = 5000;
+
+        /// <summary>
+        /// Añade lo que ArcMap DIBUJA de verdad (SymbolByFeature), que no depende de cómo se
+        /// escribieron los valores: `valores_sin_clase` compara textos y no vio que ninguna
+        /// entidad decimal casaba (H-06). Si hay entidades fuera de su clase sin que
+        /// `valores_sin_clase` lo explique, se avisa.
+        /// </summary>
+        internal static void AnadirComprobacionDibujo(JObject r, ILayer lyr, IFeatureRenderer render)
+        {
+            JObject dib = ValoresArcMap.ComprobarDibujo(lyr, render, TopeComprobacion);
+            if (dib == null)
+            {
+                r["dibujo"] = "no comprobado";
+                return;
+            }
+            r["dibujo"] = dib;
+            int fuera = (int)dib["en_resto"] + (int)dib["sin_dibujar"];
+            // Solo donde hay una lista de valores sin clase que contradecir: en edit_symbol
+            // las cifras de `dibujo` ya dicen cuántas van al resto.
+            JArray sinClase = r["valores_sin_clase"] as JArray;
+            if (fuera > 0 && sinClase != null && sinClase.Count == 0)
+            {
+                string previo = r["aviso"] != null ? (string)r["aviso"] + " " : "";
+                r["aviso"] = previo + fuera + " entidad(es) no casan con ninguna clase aunque sus valores"
+                    + " parecen cubiertos (" + dib["en_resto"] + " al resto, " + dib["sin_dibujar"]
+                    + " sin dibujar). Revisa el formato de los valores de 'clases'.";
+            }
         }
 
         /// <summary>
@@ -309,7 +346,8 @@ namespace ArcmapMcp.AddIn.Handlers
         /// <summary>Combinaciones distintas de varios campos (o valores de uno), unidas con
         /// el delimitador del renderer. Mismo cursor que ValoresUnicos: display table,
         /// definition query, solo esos campos, y corte al pasar del tope.</summary>
-        private static List<string> ValoresCombinados(ILayer lyr, List<string> campos, string delim, out bool excedeTope)
+        private static List<string> ValoresCombinados(ILayer lyr, List<string> campos, List<esriFieldType?> tipos,
+            string delim, out bool excedeTope)
         {
             excedeTope = false;
             var vistos = new HashSet<string>();
@@ -327,7 +365,7 @@ namespace ArcmapMcp.AddIn.Handlers
                     {
                         object v = fila.get_Value(i);
                         if (v == null || v == DBNull.Value) { hayNulo = true; break; }
-                        partes.Add(Convert.ToString(v, CultureInfo.InvariantCulture));
+                        partes.Add(ValoresArcMap.Texto(v));
                     }
                     if (hayNulo)
                         continue;
@@ -347,7 +385,11 @@ namespace ArcmapMcp.AddIn.Handlers
             {
                 DataAccess.SoltarCom(cursor);
             }
-            salida.Sort(StringComparer.OrdinalIgnoreCase);
+            // Un solo campo numérico se ordena como número, igual que en el camino simple.
+            if (campos.Count == 1 && tipos[0] != null && EsCampoNumerico(tipos[0].Value))
+                salida.Sort(CompararNumerico);
+            else
+                salida.Sort(StringComparer.OrdinalIgnoreCase);
             return salida;
         }
 
@@ -388,7 +430,7 @@ namespace ArcmapMcp.AddIn.Handlers
                     // categoría "nada" no aporta.
                     if (v == null || v == DBNull.Value)
                         continue;
-                    salida.Add(Convert.ToString(v, CultureInfo.InvariantCulture));
+                    salida.Add(ValoresArcMap.Texto(v));
                     if (salida.Count > MaxCategorias)
                     {
                         excedeTope = true;
@@ -413,9 +455,11 @@ namespace ArcmapMcp.AddIn.Handlers
 
         private static int CompararNumerico(string a, string b)
         {
+            // Los textos vienen como los escribe ArcMap («548784,73»): con NumberStyles.Any e
+            // invariante la coma se leía como separador de miles y no se ordenaban.
             double na, nb;
-            bool okA = double.TryParse(a, NumberStyles.Any, CultureInfo.InvariantCulture, out na);
-            bool okB = double.TryParse(b, NumberStyles.Any, CultureInfo.InvariantCulture, out nb);
+            bool okA = ValoresArcMap.TryNumero(a, out na);
+            bool okB = ValoresArcMap.TryNumero(b, out nb);
             if (okA && okB)
                 return na.CompareTo(nb);
             if (okA != okB)

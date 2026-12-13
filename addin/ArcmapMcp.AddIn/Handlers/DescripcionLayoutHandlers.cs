@@ -328,7 +328,9 @@ namespace ArcmapMcp.AddIn.Handlers
         {
             if (s == null)
                 return null;
-            var r = new JObject { ["color"] = Parametros.Hex(s.Color), ["ancho"] = R(s.Width) };
+            // Con estilo nulo el Color es un valor muerto: no se informa un color que no se ve (H-05).
+            bool nula = SymbolHandlers.LineaNula(s);
+            var r = new JObject { ["color"] = nula ? null : Parametros.Hex(s.Color), ["ancho"] = R(s.Width) };
             ISimpleLineSymbol sl = s as ISimpleLineSymbol;
             if (sl != null)
                 r["estilo"] = EstiloLinea(sl.Style);
