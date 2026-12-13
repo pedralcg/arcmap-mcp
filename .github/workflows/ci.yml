@@ -15,16 +15,21 @@ on:
 
 jobs:
   tests:
-    name: tests (py3 + py2.7)
+    name: tests (py${{ matrix.python }} + py2.7)
     # ubuntu-22.04 es la ultima imagen con el paquete python2 en apt.
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.10 es el suelo que exige el paquete mcp (install.ps1 lo comprueba).
+        python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - name: Instalar Python 2.7
         run: sudo apt-get update && sudo apt-get install -y python2
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Dependencias del servidor MCP
         run: python -m pip install -r requirements.txt
       - name: Compilar el codigo py2.7

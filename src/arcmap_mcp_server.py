@@ -1139,6 +1139,12 @@ def execute_arcpy(code: str, usar_documento: bool | None = None,
     iba. Un `UnicodeEncodeError` suele ser `str(ex)` sobre un mensaje con tildes:
     usa `unicode(ex)`.
 
+    **Texto con tildes, siempre con `u`**: `u"C:\\datos\\Áreas.shp"` (o `ur"..."`).
+    En Python 2, `"...Áreas..."` sin `u` son bytes UTF-8 y Windows los lee con otra
+    codificación: la ruta no se encuentra (`os.path.exists` da False sobre un fichero
+    que existe). Si el código lleva literales así, la respuesta trae `aviso_literales`
+    con las líneas.
+
     Para EXPORTAR varios .mxd no uses un bucle aquí: un proceso arcpy que ya ha
     exportado un layout no vuelve a exportar otro. Usa `export_mxd_lote`.
 
@@ -3330,20 +3336,74 @@ _SUMAS_AUDITOR = ("num_rotas_en_plano", "num_rotas", "num_con_query_en_plano",
 _CORTE_TIMEOUTS_SEGUIDOS = 2
 
 
+_VERSIONES_ARCGIS = ("10.8", "10.7", "10.6", "10.5", "10.4")
+
+
+def _leer_registro_hklm(clave, valor):
+    """Un valor de HKLM, o None. Fuera de Windows (CI en Ubuntu) siempre None."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, clave) as k:
+            return winreg.QueryValueEx(k, valor or "")[0]
+    except OSError:
+        return None
+
+
 def _python27_arcgis():
-    """Ruta del Python 2.7 de ArcGIS, o None. Se puede forzar con ARCMAP_PYTHON27."""
+    r"""Ruta del Python 2.7 de ArcGIS, o None. Se puede forzar con ARCMAP_PYTHON27.
+
+    Mismo criterio que el add-in (`Python27.cs`) e `install.ps1`: primero la versión de
+    ArcMap instalada, después el registro de ESRI (`ESRI\Python10.x\PythonDir`), el de
+    PythonCore 2.7 y por último `C:\Python27\ArcGIS10.*` de mayor a menor. Antes se tomaba
+    la primera subcarpeta de `C:\Python27` en orden inverso con un `python.exe`, que elegía
+    `ArcGISx6410.x` (el de 64 bits del geoproceso en segundo plano) antes que `ArcGIS10.x` y
+    cualquier otra carpeta con un intérprete (N-07, revisión 2026-12-09).
+    """
     forzado = os.environ.get("ARCMAP_PYTHON27")
     if forzado and os.path.isfile(forzado):
         return forzado
-    for base in (r"C:\Python27", r"C:\Python27_x64"):
-        try:
-            nombres = os.listdir(base)
-        except OSError:
-            continue
-        for nombre in sorted(nombres, reverse=True):
-            cand = os.path.join(base, nombre, "python.exe")
-            if os.path.isfile(cand):
-                return cand
+    versiones = []
+    try:
+        local = _version_arcmap_local()
+    except Exception:
+        local = None
+    if local:
+        versiones.append(".".join(str(local).split(".")[:2]))
+    versiones += [v for v in _VERSIONES_ARCGIS if v not in versiones]
+
+    for v in versiones:
+        for raiz in (r"SOFTWARE\Wow6432Node\ESRI\Python", r"SOFTWARE\ESRI\Python"):
+            carpeta = _leer_registro_hklm(raiz + v, "PythonDir")
+            if not carpeta:
+                continue
+            # PythonDir es unas veces el home y otras su padre (C:\Python27\).
+            for cand in (os.path.join(carpeta, "python.exe"),
+                         os.path.join(carpeta, "ArcGIS" + v, "python.exe")):
+                if os.path.isfile(cand):
+                    return cand
+    for clave in (r"SOFTWARE\Wow6432Node\Python\PythonCore\2.7\InstallPath",
+                  r"SOFTWARE\Python\PythonCore\2.7\InstallPath"):
+        carpeta = _leer_registro_hklm(clave, None)
+        if carpeta and os.path.isfile(os.path.join(carpeta, "python.exe")):
+            return os.path.join(carpeta, "python.exe")
+
+    base = r"C:\Python27"
+    try:
+        nombres = os.listdir(base)
+    except OSError:
+        return None
+    # Solo ArcGIS10.* (no ArcGISx64…): primero las versiones candidatas, luego el resto
+    # de mayor a menor.
+    arcgis = [n for n in nombres if n.startswith("ArcGIS10.")]
+    orden = ["ArcGIS" + v for v in versiones if "ArcGIS" + v in arcgis]
+    orden += sorted((n for n in arcgis if n not in orden), key=lambda n: _clave_version(n[len("ArcGIS"):]) or (0,), reverse=True)
+    for nombre in orden:
+        cand = os.path.join(base, nombre, "python.exe")
+        if os.path.isfile(cand):
+            return cand
     return None
 
 
@@ -3954,6 +4014,36 @@ OPERACIONES_LOTE = (
 _ADDIN_ID = "{51f4ce63-6bcf-49b2-ae3a-ba2c79ea3e1a}"
 
 
+def _documentos_dir():
+    """La carpeta Documentos REAL del usuario (SHGetKnownFolderPath), que es de donde ArcMap
+    lee los add-ins. Con Documentos redirigido (OneDrive, directiva de empresa) no es
+    %USERPROFILE%\\Documents, y el servidor no encontraba arcmap-mcp-disco.exe (P-03,
+    revisión 2026-12-09). Fuera de Windows, o si la llamada falla, la ruta clásica."""
+    clasica = os.path.join(os.environ.get("USERPROFILE", ""), "Documents")
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import uuid
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")  # FOLDERID_Documents
+        guid = _GUID(u.fields[0], u.fields[1], u.fields[2],
+                     (ctypes.c_ubyte * 8).from_buffer_copy(u.bytes[8:]))
+        ruta = ctypes.c_wchar_p()
+        shell32 = ctypes.windll.shell32
+        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(ruta)) != 0:
+            return clasica
+        try:
+            return ruta.value or clasica
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(ruta)
+    except Exception:
+        return clasica
+
+
 def _disco_exe():
     """Ruta de arcmap-mcp-disco.exe, o None. Por orden: ARCMAP_DISCO_EXE; el que trae el
     .esriaddin instalado (extraído a %LOCALAPPDATA%\\arcmap-mcp\\disco\\<firma>, porque quien
@@ -3963,7 +4053,7 @@ def _disco_exe():
     forzado = os.environ.get("ARCMAP_DISCO_EXE")
     if forzado and os.path.isfile(forzado):
         return forzado
-    base = os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "ArcGIS", "AddIns")
+    base = os.path.join(_documentos_dir(), "ArcGIS", "AddIns")
     paquetes = []
     try:
         for version in sorted(os.listdir(base), reverse=True):

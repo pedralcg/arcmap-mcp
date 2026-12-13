@@ -83,7 +83,7 @@ function Resolve-Python {
     if ($py.Name -eq "py.exe") { & $py.Source -3 -m venv $venvDir }
     else { & $py.Source -m venv $venvDir }
     & $venvPy -m pip install --quiet --upgrade pip
-    & $venvPy -m pip install --quiet -r (Join-Path $RepoDir "requirements.txt")
+    & $venvPy -m pip install --quiet --upgrade -r (Join-Path $RepoDir "requirements.txt")
     Write-Host "Entorno listo." -ForegroundColor Green
     return $venvPy
 }

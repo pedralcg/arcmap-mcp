@@ -610,6 +610,7 @@ def _reiniciar_estado():
     runner._ROTAS_EN_COPIA = None
     runner._COPIA_USADA = True
     runner._MXD_ORIGINAL = None
+    runner._AVISO_LITERALES_AL_FALLAR = None
 
 
 class _Capa(object):
@@ -699,6 +700,68 @@ def unicode_error_trae_pista():
     assert datos["ok"] is False, datos
     assert u"unicode(ex)" in datos["pista"], datos
     assert u"voy" in datos["stdout"], datos
+
+
+@caso
+def windows_error_con_tilde_no_pierde_la_salida():
+    """N-01 (revisión 2026-12-09). En Windows en español los mensajes de los errores
+    21, 32, 64, 87, 145, 1231 y 1232 llevan tilde, en cp1252. `unicode(ex)` sobre un
+    WindowsError así lanzaba UnicodeDecodeError DENTRO del `except` de main(): no se
+    escribía out.json y se perdían el error, el stdout y la traza."""
+    _reiniciar_estado()
+    codigo = (u"print u'antes'\nraise WindowsError(32, 'El proceso no tiene acceso al "
+              u"archivo porque est\\xe1 siendo utilizado por otro proceso')")
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"siendo utilizado" in datos["error"], datos
+    assert u"est\xe1" in datos["error"], datos
+    assert u"antes" in datos["stdout"], datos
+    assert u"WindowsError" in datos["traceback"], datos
+
+
+@caso
+def literal_sin_u_con_tilde_avisa():
+    """N-06. `"...Área..."` sin u es str UTF-8 y Windows no encuentra esa ruta: se avisa
+    con la línea. `u"..."`, `ur"..."` y `b"..."` no avisan, ni los comentarios."""
+    _reiniciar_estado()
+    codigo = (u'# ruta con tildes en un comentario: \xc1rea\n'
+              u'a = u"\xc1rea"\n'
+              u'b = ur"C:\\\xc1rea"\n'
+              u'c = "\xc1rea"\n'
+              u'RESULT = 1')
+    salida = runner.op_execute_code({"params": {"code": codigo}})
+    assert salida["result"] == 1, salida
+    assert u"L\xednea(s) 4:" in salida["aviso_literales"], salida
+
+
+@caso
+def literal_sin_u_ascii_no_avisa():
+    _reiniciar_estado()
+    salida = runner.op_execute_code({"params": {"code": u'p = "C:\\temp\\a.shp"\nRESULT = 1'}})
+    assert "aviso_literales" not in salida, salida
+
+
+@caso
+def literal_sin_u_con_tilde_avisa_tambien_al_fallar():
+    """Donde más pesa: el código falla porque no encuentra la ruta."""
+    _reiniciar_estado()
+    codigo = u'p = "C:\\temp\\\xc1rea.shp"\nopen(p)'
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"L\xednea(s) 1:" in datos["aviso_literales"], datos
+
+
+@caso
+def windows_error_real_de_fichero_abierto():
+    """El caso diario: borrar un fichero que otro proceso tiene abierto (WinError 32)."""
+    _reiniciar_estado()
+    ruta = os.path.join(_TMP, "abierto.txt")
+    codigo = (u"import os\np = r'%s'\nf = open(p, 'w')\nprint u'abierto'\nos.remove(p)\n"
+              % ruta.decode("mbcs"))
+    datos = _job_por_main({"op": "execute_code", "params": {"code": codigo}})
+    assert datos["ok"] is False, datos
+    assert u"32" in datos["error"], datos
+    assert u"abierto" in datos["stdout"], datos
 
 
 @caso
@@ -921,14 +984,24 @@ exportador = imp.load_source("exportador_bajo_prueba", _COPIA_EXPORTADOR)
 sys.modules["auditor_mxd"] = auditor     # el `import auditor_mxd` del exportador
 
 
-def _exportar(toc, si_rotas):
+_RETENIDOS = []
+
+
+def _exportar(toc, si_rotas, retener=False):
     """Lanza main() del exportador sobre un documento de mentira. Devuelve
-    (respuesta, contenido final del destino). El destino ya tiene un plano viejo."""
+    (respuesta, contenido final del destino). El destino ya tiene un plano viejo.
+    Con `retener`, el temporal se queda abierto, como lo deja un cliente de
+    sincronización o un antivirus: moverlo encima del destino falla."""
     _auditar(toc)                         # monta ListDataFrames/ListLayers/MapDocument
 
     def _jpeg(mxd, ruta, resolution=None):
-        with open(ruta, "wb") as f:
-            f.write(b"nuevo")
+        f = open(ruta, "wb")
+        f.write(b"nuevo")
+        f.flush()
+        if retener:
+            _RETENIDOS.append(f)
+        else:
+            f.close()
     ARCPY.mapping.ExportToJPEG = _jpeg
     carpeta = tempfile.mkdtemp(dir=_TMP)
     destino = os.path.join(carpeta, "plano.jpg")
@@ -957,6 +1030,28 @@ def exportador_avisa_de_rotas_y_exporta_por_defecto():
     assert [c["nombre"] for c in datos["capas_rotas"]] == [u"Cantones"], datos
     assert datos["capas_rotas_sin_decidir"] == 1, datos
     assert contenido == b"nuevo", contenido
+
+
+@caso
+def exportador_temporal_retenido_conserva_los_dos_planos():
+    """N-05 (revisión 2026-12-09). Antes: os.remove(destino) + os.rename(temporal) se llevaba
+    por delante el plano viejo y dejaba el nuevo con nombre aleatorio sin decirlo."""
+    reintentos, espera = getattr(exportador, "_REINTENTOS_MOVER", 6), getattr(exportador, "_ESPERA_MOVER", 0.5)
+    exportador._REINTENTOS_MOVER, exportador._ESPERA_MOVER = 2, 0.01
+    try:
+        datos, contenido = _exportar(_TOC_CON_ROTAS, "exportar", retener=True)
+    finally:
+        exportador._REINTENTOS_MOVER, exportador._ESPERA_MOVER = reintentos, espera
+        for f in _RETENIDOS:
+            f.close()
+        del _RETENIDOS[:]
+    assert datos["ok"] is False and datos["fase"] == u"moviendo al destino", datos
+    assert contenido == b"viejo", contenido
+    nuevo = datos.get("plano_nuevo_en")
+    assert nuevo and os.path.isfile(nuevo), datos
+    with open(nuevo, "rb") as f:
+        assert f.read() == b"nuevo"
+    assert nuevo in datos["error"], datos
 
 
 @caso

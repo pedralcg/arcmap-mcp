@@ -20,8 +20,30 @@ namespace ArcmapMcp.AddIn
         {
             try
             {
-                Directory.CreateDirectory(@"C:\MCP_Logs");
-                return @"C:\MCP_Logs\arcmap-mcp.log";
+                const string dir = @"C:\MCP_Logs";
+                if (!Directory.Exists(dir))
+                {
+                    // Creada aquí heredaría «Usuarios autentificados: Modificar» de C:\, y el
+                    // log lleva rutas de .mxd (S-06, revisión 2026-12-09): solo esta cuenta,
+                    // administradores y SYSTEM. Si ya existe no se toca (el instalador la
+                    // restringe al instalar).
+                    var acl = new System.Security.AccessControl.DirectorySecurity();
+                    acl.SetAccessRuleProtection(true, false);
+                    var herencia = System.Security.AccessControl.InheritanceFlags.ContainerInherit
+                        | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+                    foreach (var sid in new System.Security.Principal.SecurityIdentifier[]
+                    {
+                        System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                        new System.Security.Principal.SecurityIdentifier("S-1-5-32-544"),
+                        new System.Security.Principal.SecurityIdentifier("S-1-5-18")
+                    })
+                        acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid,
+                            System.Security.AccessControl.FileSystemRights.FullControl, herencia,
+                            System.Security.AccessControl.PropagationFlags.None,
+                            System.Security.AccessControl.AccessControlType.Allow));
+                    Directory.CreateDirectory(dir, acl);
+                }
+                return dir + @"\arcmap-mcp.log";
             }
             catch
             {

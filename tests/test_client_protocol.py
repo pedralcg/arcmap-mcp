@@ -2641,5 +2641,57 @@ class TestCapturaConAviso(unittest.TestCase):
         self.assertIsInstance(servidor.get_canvas_screenshot("vista"), servidor.Image)
 
 
+class Python27DeArcGIS(unittest.TestCase):
+    """N-07 (revisión 2026-12-09): el servidor elegía `ArcGISx6410.x` (64 bits) antes que
+    `ArcGIS10.x` y cualquier carpeta de C:\\Python27 con un python.exe. Mismo criterio que
+    el add-in: registro de ESRI, PythonCore y luego solo `ArcGIS10.*`, de mayor a menor."""
+
+    def elegir(self, arbol, version_local=None, registro=None):
+        registro = registro or {}
+
+        def ld(p):
+            if p in arbol:
+                return list(arbol[p])
+            raise FileNotFoundError(p)
+
+        def isf(p):
+            d, f = os.path.split(p)
+            b, n = os.path.split(d)
+            return f == "python.exe" and (n in arbol.get(b, ()) or d in registro.values())
+
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), \
+                unittest.mock.patch.object(servidor.os, "listdir", ld), \
+                unittest.mock.patch.object(servidor.os.path, "isfile", isf), \
+                unittest.mock.patch.object(servidor, "_version_arcmap_local", return_value=version_local), \
+                unittest.mock.patch.object(servidor, "_leer_registro_hklm",
+                                           side_effect=lambda clave, valor: registro.get(clave)):
+            os.environ.pop("ARCMAP_PYTHON27", None)
+            return servidor._python27_arcgis()
+
+    def test_no_elige_el_de_64_bits(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5", "ArcGISx6410.8"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_no_elige_otra_carpeta_con_python(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5", "Zotero"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_prefiere_la_version_de_arcmap_instalada(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.8", "ArcGIS10.5"]}, version_local="10.5.0.6491")
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.5", "python.exe"))
+
+    def test_fuera_de_las_candidatas_la_mayor(self):
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.2", "ArcGIS10.3"]})
+        self.assertEqual(r, os.path.join(r"C:\Python27", "ArcGIS10.3", "python.exe"))
+
+    def test_el_registro_de_esri_manda(self):
+        reg = {r"SOFTWARE\Wow6432Node\ESRI\Python10.6": r"D:\Py27\ArcGIS10.6"}
+        r = self.elegir({r"C:\Python27": ["ArcGIS10.5"]}, registro=reg)
+        self.assertEqual(r, os.path.join(r"D:\Py27\ArcGIS10.6", "python.exe"))
+
+    def test_sin_nada_devuelve_none(self):
+        self.assertIsNone(self.elegir({}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

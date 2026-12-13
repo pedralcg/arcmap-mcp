@@ -83,8 +83,23 @@ def _u(x):
         try:
             return x.decode("utf-8")
         except Exception:
+            pass
+        try:
+            # Los mensajes del sistema (WindowsError, IOError) vienen en la página de
+            # códigos ANSI de Windows (cp1252 en español), no en latin-1.
+            return x.decode("mbcs")
+        except Exception:
             return x.decode("latin-1", "replace")
-    return unicode(x)
+    try:
+        return unicode(x)
+    except UnicodeError:
+        # unicode(WindowsError(32, '... est\xe1 ...')) decodifica en ASCII y revienta.
+        # Pasaba dentro del `except` de main() y se perdían el error, el stdout y la
+        # traza (N-01, revisión 2026-12-09). Se pasa por str() y se decodifica arriba.
+        try:
+            return _u(str(x))
+        except Exception:
+            return repr(x).decode("ascii", "replace")
 
 
 class _BufferUnicode(object):
@@ -345,6 +360,46 @@ def _quitar_cabecera_coding(code):
 _NOMBRA_MXD = re.compile(u"(?<![.\\w])mxd(?!\\w)")
 _NOMBRA_DF = re.compile(u"(?<![.\\w])df(?!\\w)")
 
+def _literales_bytes_con_tildes(code):
+    """Líneas con un literal de texto SIN prefijo `u` que lleva caracteres no ASCII.
+
+    En Python 2 ese literal es `str` con los bytes UTF-8 del código, y Windows lo lee
+    en su página de códigos ANSI: `os.path.exists("C:\\...\\Áreas.shp")` da False sobre
+    un fichero que existe, y arcpy no lo encuentra (N-06, revisión 2026-12-09). No se
+    compila con `unicode_literals` porque cambiaría lo que hace el código que hoy
+    funciona (un `f.write("Área")` sobre un fichero abierto con `open` pasaría a
+    lanzar UnicodeEncodeError, `csv` exige delimitadores `str`): se avisa.
+    """
+    import tokenize
+    lineas = []
+    try:
+        trozos = iter(code.splitlines(True))
+        for tipo, texto, inicio, _fin, _l in tokenize.generate_tokens(lambda: next(trozos)):
+            if tipo != tokenize.STRING:
+                continue
+            prefijo = texto[:2].lower()
+            if prefijo[:1] in (u"u", u"b") or prefijo in (u"ru", u"rb", u"br"):
+                continue
+            if any(ord(c) > 127 for c in texto) and inicio[0] not in lineas:
+                lineas.append(inicio[0])
+    except Exception:
+        # Código que no tokeniza: ya lo dirá exec con un SyntaxError.
+        return []
+    return lineas
+
+
+def _texto_aviso_literales(lineas):
+    return (u"Línea(s) %s: texto con tildes entre comillas SIN prefijo u. En Python 2 "
+            u"eso son bytes UTF-8 y Windows los lee como otra codificación: una ruta así "
+            u"no se encuentra (os.path.exists da False, arcpy dice que no existe). "
+            u"Escribe u\"...\" (o ur\"...\" para rutas con barras invertidas)."
+            % u", ".join(unicode(n) for n in lineas))
+
+
+# Aviso de literales con tildes del código que acaba de fallar: main() lo adjunta al
+# sobre de error, donde es más probable que sea la causa.
+_AVISO_LITERALES_AL_FALLAR = None
+
 # stdout que llevaba impreso el código cuando lanzó una excepción. main() lo adjunta
 # al sobre de error: sin él, un bucle que falla en el 5º documento no dice que los
 # cuatro primeros sí se hicieron.
@@ -359,8 +414,10 @@ def op_execute_code(job):
     copia el documento cuando el código lo necesita, porque copiarlo cuesta
     segundos o minutos en sesiones grandes.
     """
-    global _STDOUT_AL_FALLAR, _COPIA_USADA
+    global _STDOUT_AL_FALLAR, _COPIA_USADA, _AVISO_LITERALES_AL_FALLAR
     code = _quitar_cabecera_coding(job["params"].get("code", u""))
+    con_tildes = _literales_bytes_con_tildes(code)
+    aviso_literales = _texto_aviso_literales(con_tildes) if con_tildes else None
     mxd = _abrir_mxd(job) if job.get("mxd") else None
     buff = _BufferUnicode()
     old_stdout = sys.stdout
@@ -394,6 +451,7 @@ def op_execute_code(job):
         interrumpido = ex
     except Exception:
         _STDOUT_AL_FALLAR = buff.getvalue()
+        _AVISO_LITERALES_AL_FALLAR = aviso_literales
         raise
     finally:
         sys.stdout = old_stdout
@@ -408,6 +466,14 @@ def op_execute_code(job):
                     and ns.get("df") is copia_df))
         del mxd
     stdout = buff.getvalue()
+    salida = _execute_code_salida(ns, interrumpido, stdout)
+    if aviso_literales:
+        salida["aviso_literales"] = aviso_literales
+    return salida
+
+
+def _execute_code_salida(ns, interrumpido, stdout):
+    """La respuesta de execute_code una vez ejecutado el código (o interrumpido)."""
     if interrumpido is None:
         resultado = ns.get("RESULT")
         if resultado is None and ns.get("result") is not None:
@@ -1004,6 +1070,8 @@ def main():
         respuesta = {"ok": False,
                      "error": _u(ex.message if getattr(ex, "message", None) else ex),
                      "traceback": _u(traceback.format_exc())}
+        if _AVISO_LITERALES_AL_FALLAR:
+            respuesta["aviso_literales"] = _AVISO_LITERALES_AL_FALLAR
         if _STDOUT_AL_FALLAR:
             # Lo que el código ya había impreso: en un bucle, es lo único que dice
             # por dónde iba y qué se llegó a hacer antes del fallo.

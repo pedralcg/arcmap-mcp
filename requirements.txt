@@ -1,8 +1,12 @@
 # Host MCP — Python 3 (64 bits). NO instalar en el Python 2.7 de ArcMap.
 #
-# Techo de major a propósito. El instalador reinstala este fichero en CADA
-# actualización, así que un `mcp` 2.x publicado mañana entraría solo, en todas las
+# Techo de major a propósito. El instalador reinstala este fichero con --upgrade en
+# CADA actualización, así que un `mcp` 2.x (ya publicado) entraría solo, en todas las
 # máquinas a la vez, y el servidor dejaría de arrancar por el import
-# `mcp.server.fastmcp` sin que nadie hubiera tocado nada. Cuando salga la 2.x se
-# prueba y se sube el techo aquí, a mano.
-mcp>=1.2.0,<2
+# `mcp.server.fastmcp` sin que nadie hubiera tocado nada. La 2.x se prueba y se sube
+# el techo aquí, a mano.
+#
+# Suelo en la última 1.x probada. El de antes (1.2.0) ya no arrancaba con la pydantic
+# que resuelve pip hoy, y la 1.30.0 corrige los avisos de seguridad de las anteriores
+# (revisión 2026-12-09, L-01/L-02).
+mcp>=1.30.0,<2

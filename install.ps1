@@ -162,7 +162,7 @@ function Find-ArcMap {
         }
     }
     foreach ($v in $VersionesArcMap) {
-        if (Test-Path (Join-Path $env:USERPROFILE "Documents\ArcGIS\AddIns\Desktop$v")) {
+        if (Test-Path (Get-AddInsDir $v)) {
             return [pscustomobject]@{
                 Version = $v; InstallDir = $null; Origen = 'carpeta de add-ins'
                 Soportada = ([Version]$v -ge $ArcMapMinimo)
@@ -172,25 +172,64 @@ function Find-ArcMap {
     return $null
 }
 
-function Get-AddInsDir { param($Version) Join-Path $env:USERPROFILE "Documents\ArcGIS\AddIns\Desktop$Version" }
+<# La carpeta Documentos REAL del usuario, no %USERPROFILE%\Documents: con Documentos
+   redirigido (OneDrive, directiva de empresa) ArcMap lee los add-ins de alli, y copiarlos
+   a %USERPROFILE%\Documents los dejaba donde ArcMap no mira, con un [OK] (P-03,
+   revision 2026-12-09). #>
+function Get-DocumentosDir {
+    $d = [Environment]::GetFolderPath('MyDocuments')
+    if (-not $d) { $d = Join-Path $env:USERPROFILE 'Documents' }
+    return $d
+}
+
+function Get-AddInsDir { param($Version) Join-Path (Get-DocumentosDir) "ArcGIS\AddIns\Desktop$Version" }
 
 <# El Python 2.7 de ArcGIS solo lo necesitan las herramientas arcpy
    (execute_arcpy, Data Driven Pages y analisis ambiental): su ausencia es aviso,
    no error de instalacion. #>
+<# Mismo criterio que el add-in (Python27.cs) y el servidor (_python27_arcgis): la
+   version de ArcMap instalada primero, el registro de ESRI, el de PythonCore 2.7 y por
+   ultimo C:\Python27\ArcGIS10.* de mayor a menor. Antes se tomaba la primera carpeta de
+   C:\Python27 en orden inverso con un python.exe: ArcGISx6410.x (64 bits) ganaba a
+   ArcGIS10.x, y valia cualquier carpeta con un interprete (N-07, revision 2026-12-09). #>
 function Find-Python27 {
+    param([string]$VersionArcMap)
     if ($env:ARCMAP_PYTHON27 -and (Test-Path $env:ARCMAP_PYTHON27)) { return $env:ARCMAP_PYTHON27 }
-    $k = 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore\2.7\InstallPath'
-    if (Test-Path $k) {
-        $p = Join-Path (Get-ItemProperty $k).'(default)' 'python.exe'
-        if (Test-Path $p) { return $p }
+    $versiones = @()
+    if ($VersionArcMap) { $versiones += $VersionArcMap }
+    foreach ($v in @('10.8', '10.7', '10.6', '10.5', '10.4')) {
+        if ($versiones -notcontains $v) { $versiones += $v }
     }
     # Con ForEach-Object, `return` sale SOLO del bloque de script del cmdlet, no de
-    # la funcion: la busqueda seguia y Find-Python27 devolvia un array cuyo ultimo
-    # elemento era el $null del `return` final. Con foreach, `return` sale de la
-    # funcion, que es lo que se pretendia.
-    $carpetas = Get-ChildItem 'C:\Python27' -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending
-    foreach ($carpeta in $carpetas) {
+    # la funcion: con foreach, `return` sale de la funcion, que es lo que se pretende.
+    foreach ($v in $versiones) {
+        foreach ($raiz in @('HKLM:\SOFTWARE\WOW6432Node\ESRI\Python', 'HKLM:\SOFTWARE\ESRI\Python')) {
+            $k = "$raiz$v"
+            if (-not (Test-Path $k)) { continue }
+            $dir = (Get-ItemProperty $k -ErrorAction SilentlyContinue).PythonDir
+            if (-not $dir) { continue }
+            # PythonDir es unas veces el home y otras su padre (C:\Python27\).
+            foreach ($p in @((Join-Path $dir 'python.exe'), (Join-Path (Join-Path $dir "ArcGIS$v") 'python.exe'))) {
+                if (Test-Path $p) { return $p }
+            }
+        }
+    }
+    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore\2.7\InstallPath',
+                     'HKLM:\SOFTWARE\Python\PythonCore\2.7\InstallPath')) {
+        if (Test-Path $k) {
+            $p = Join-Path (Get-ItemProperty $k).'(default)' 'python.exe'
+            if (Test-Path $p) { return $p }
+        }
+    }
+    $carpetas = @(Get-ChildItem 'C:\Python27' -Directory -Filter 'ArcGIS10.*' -ErrorAction SilentlyContinue)
+    $orden = @()
+    foreach ($v in $versiones) {
+        $c = $carpetas | Where-Object { $_.Name -eq "ArcGIS$v" }
+        if ($c) { $orden += $c }
+    }
+    $orden += $carpetas | Where-Object { $orden -notcontains $_ } |
+        Sort-Object { try { [Version]($_.Name.Substring(6)) } catch { [Version]'0.0' } } -Descending
+    foreach ($carpeta in $orden) {
         $p = Join-Path $carpeta.FullName 'python.exe'
         if (Test-Path $p) { return $p }
     }
@@ -333,9 +372,29 @@ function Resolve-Instalacion {
         Copy-Item $_.FullName $InstalacionFija -Recurse -Force
     }
     Write-Ok "arcmap-mcp queda instalado en $InstalacionFija"
+    Protect-Carpeta $InstalacionFija
     Write-Info "La carpeta donde descomprimiste el ZIP ya no hace falta: puedes borrarla."
     $script:Repo = $InstalacionFija
     $script:ServerPy = Join-Path $InstalacionFija 'src\arcmap_mcp_server.py'
+}
+
+<# Deja una carpeta escribible solo por la cuenta que instala, los administradores y
+   SYSTEM. Una carpeta en la raiz de C: hereda «Usuarios autentificados: Modificar»: otra
+   cuenta del mismo equipo podia cambiar el servidor que lanza el cliente IA, plantar un
+   json.py en src\ o sustituir el .esriaddin que instala ACTUALIZAR.bat (S-01, revision
+   2026-12-09). Lo mismo con C:\MCP_Logs, que lleva rutas de .mxd (S-06). Por SID y no por
+   nombre: los grupos se llaman distinto en cada idioma de Windows. #>
+function Protect-Carpeta {
+    param([string]$Dir)
+    if (-not (Test-Path $Dir)) { New-Item -ItemType Directory -Force $Dir | Out-Null }
+    $yo = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $r = Invoke-Nativo 'icacls.exe' @($Dir, '/inheritance:r', '/grant:r',
+        "*${yo}:(OI)(CI)F", '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/Q')
+    if ($r.Codigo -eq 0) {
+        Write-Ok "Permisos de $Dir : solo tu cuenta, administradores y SYSTEM"
+    } else {
+        Write-Aviso "No se pudieron restringir los permisos de $Dir (icacls salio con $($r.Codigo)). Otras cuentas del equipo podrian modificarla."
+    }
 }
 
 function Get-AddInId {
@@ -380,7 +439,9 @@ function Install-Venv {
     }
     Write-Info 'Instalando dependencias (mcp)...'
     & $VenvPython -m pip install --quiet --upgrade pip
-    & $VenvPython -m pip install --quiet -r (Join-Path $Repo 'requirements.txt')
+    # --upgrade: sin el, un entorno ya creado no se actualizaba nunca y se quedaba por
+    # debajo del suelo de requirements.txt (L-02, revision 2026-12-09).
+    & $VenvPython -m pip install --quiet --upgrade -r (Join-Path $Repo 'requirements.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Fallo instalando requirements.txt.' }
     Write-Ok 'Dependencias del servidor instaladas'
 }
@@ -968,7 +1029,7 @@ Write-Host "pedralcg.dev`n" -ForegroundColor DarkGray
 
 Unblock-Repo
 $arcmap = Find-ArcMap
-$py27 = Find-Python27
+$py27 = Find-Python27 -VersionArcMap $(if ($arcmap) { $arcmap.Version } else { $null })
 
 # Verificar y desinstalar no copian nada, pero si lo instalado vive en la ubicacion
 # fija, es de ahi de donde hay que informar.
@@ -1044,7 +1105,11 @@ if (-not $py27) {
 }
 
 if (-not $SinVenv) { Install-Venv }
-if (-not $SinAddIn -and $arcmap) { Install-AddIn $arcmap }
+if (-not $SinAddIn -and $arcmap) {
+    Install-AddIn $arcmap
+    # El log del add-in lleva rutas de .mxd: solo para esta cuenta (S-06).
+    Protect-Carpeta 'C:\MCP_Logs'
+}
 Register-Clientes -Lista $Clientes
 
 Show-Resumen $arcmap $py27
