@@ -358,6 +358,33 @@ La guía completa de los 5 clientes está en `docs/INSTALL.md`.
 Con el puente vivo, pide por MCP la herramienta `ping` → debe devolver la versión del
 add-in, el documento abierto y el nº de capas. Luego `list_layers` → tus capas. Todo OK.
 
+## Seguridad: qué protege y qué no
+
+arcmap-mcp da a un modelo de IA el control de tu ArcMap. Conviene saber qué barreras hay.
+
+**Qué ejecuta código.** `execute_arcpy` ejecuta Python arbitrario, con tus permisos. No es la única:
+`run_geoprocessing` también puede, con `CalculateValue`, con `CalculateField` en modo `PYTHON_9.3` y con
+cualquier toolbox propio (`.tbx`, `.pyt`), que es código. Si tu cliente IA te deja aprobar herramienta a
+herramienta, trata las dos igual. Las demás herramientas no ejecutan código, pero sí pueden **sobrescribir**:
+guardar el `.mxd`, exportar encima de un PDF o editar documentos por lotes.
+
+**Quién puede hablar con ArcMap.** El add-in escucha solo en `127.0.0.1` y eso no se puede cambiar. Pero el
+puerto **no pide credencial**: cualquier programa de **cualquier cuenta de ese mismo equipo** puede enviarle
+órdenes, `execute_arcpy` incluida. En un equipo personal da igual. En uno compartido (varias cuentas,
+escritorio remoto, servidor de terminal), arranca el puente solo mientras lo uses y páralo después.
+
+**Acceso desde otro equipo.** Solo por un túnel cifrado (ver [Acceso remoto](#acceso-remoto-opcional)).
+Abrir el puerto a la red daría a cualquiera de esa red ejecución de código en tu equipo.
+
+**Contenido de los mapas.** Nombres de capa, textos del layout, tablas incrustadas y atributos llegan al
+modelo tal cual. Un `.mxd` o un dato de un tercero puede llevar texto escrito para engañar al modelo («ignora
+lo anterior y…»). Con documentos que no son tuyos, no apruebes a ciegas las herramientas que ejecutan código
+o sobrescriben.
+
+**La instalación.** El instalador deja la carpeta de instalación y la del log escribibles solo por tu cuenta
+y por los administradores. Si instalas a mano en otra carpeta, comprueba sus permisos: quien pueda cambiar
+esos ficheros puede cambiar lo que ejecuta tu cliente IA.
+
 ## Acceso remoto (opcional)
 El add-in escucha **solo en `127.0.0.1`, y eso no se puede cambiar**: no hay variable
 ni ajuste para abrir el bind, a propósito. Si ArcMap corre en otro equipo, reenvía el
@@ -369,12 +396,8 @@ El túnel no es un rodeo: **termina en el `127.0.0.1` de la máquina de destino*
 que alcanza este listener sin abrir nada, y de paso cifra y autentica, que es justo lo
 que al puente le falta.
 
-> ⚠️ **Seguridad.** El puente expone `execute_arcpy`, es decir **ejecución de código
-> Python arbitrario** en la máquina que aloja ArcMap, sin autenticación, sin usuarios y
-> sin TLS: quien alcance el puerto ejecuta lo que quiera con los permisos de quien tenga
-> ArcMap abierto. El loopback no es una limitación pendiente de levantar, **es la única
-> barrera que hay**, y por eso el bind se dejó fijo. Lo que sí es configurable es el
-> **puerto**, que no cambia nada de esto: se sigue escuchando solo en loopback.
+> ⚠️ El túnel lleva el puerto a otro equipo, pero el puente sigue sin pedir credencial:
+> antes de abrirlo, lee [Seguridad: qué protege y qué no](#seguridad-qué-protege-y-qué-no).
 
 ### Cambiar el puerto: `ARCMAP_BRIDGE_PORT`
 Por defecto `27179`. Existe por un motivo concreto: cuando una instancia de ArcMap se
