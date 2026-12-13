@@ -119,9 +119,15 @@ sys.stdout.write("      -> %s paginas, indice '%s', campo '%s', snapshot_via=%s%
                  % (d.get("num_paginas"), d.get("capa_indice"), d.get("campo_nombre"),
                     d.get("snapshot_via"), chr(10)))
 
+def no_suma_rotas(copia, sesion):
+    """Los dos tienen que ser numeros: sin testigo o sin lectura no se da por bueno, y
+    comparar None con un int tumbaba el script antes del resumen (T-07)."""
+    return isinstance(copia, int) and isinstance(sesion, int) and copia <= sesion
+
+
 base = rotas_en_sesion()
 comprobar("la copia del atlas no anade capas rotas",
-          base is not None and d.get("capas_rotas_en_copia") <= base,
+          no_suma_rotas(d.get("capas_rotas_en_copia"), base),
           "copia=%s sesion=%s" % (d.get("capas_rotas_en_copia"), base))
 
 sys.stdout.write("--- navegar el atlas ---" + chr(10))
@@ -130,8 +136,20 @@ if valores:
     r = t("goto_ddp_page", {"valor": str(valores[0])}, nota="(por valor del indice)")
     comprobar("goto_ddp_page resuelve el valor a una pagina",
               res(r).get("page_id") is not None, str(res(r))[:110])
-r = t("goto_ddp_page", {"pagina": 1}, nota="(por id de pagina)")
-comprobar("goto_ddp_page acepta el id", res(r).get("page_id") == 1, str(res(r))[:110])
+# Antes se comprobaba que page_id fuera el 1 enviado: el runner lo devuelve tal cual, asi
+# que no podia fallar (T-07). Ahora: dos paginas dan dos nombres distintos, y el nombre de
+# la segunda, pedido por valor, vuelve a dar la pagina 2 (la busqueda es del atlas).
+r1 = res(t("goto_ddp_page", {"pagina": 1}, nota="(por id de pagina)"))
+if (d.get("num_paginas") or 0) >= 2:
+    r2 = res(t("goto_ddp_page", {"pagina": 2}, nota="(segunda pagina)"))
+    comprobar("goto_ddp_page cambia de pagina de verdad",
+              r1.get("valor") is not None and r1.get("valor") != r2.get("valor"),
+              "%s / %s" % (r1.get("valor"), r2.get("valor")))
+    if r2.get("valor") is not None:
+        r3 = res(t("goto_ddp_page", {"valor": str(r2.get("valor"))}, nota="(nombre de la 2)"))
+        comprobar("goto_ddp_page por valor encuentra su pagina", r3.get("page_id") == 2, str(r3)[:110])
+else:
+    comprobar("goto_ddp_page devuelve el nombre de la pagina", r1.get("valor") is not None, str(r1)[:110])
 t("goto_ddp_page", {"valor": "NO_EXISTE_9999"},
   espera_ok=False, nota="(valor inexistente: debe fallar)")
 
@@ -145,14 +163,16 @@ r = t("export_ddp", {"salida": PDF, "rango": "1-%d" % paginas, "dpi": 96},
 comprobar("export_ddp exporta las paginas pedidas",
           res(r).get("num") == paginas, str(res(r))[:110])
 comprobar("export_ddp no anade capas rotas en la copia",
-          base is not None and res(r).get("capas_rotas_en_copia") <= base,
+          no_suma_rotas(res(r).get("capas_rotas_en_copia"), base),
           str(res(r))[:110])
 
 # EL CHEQUEO QUE JUSTIFICA EL SCRIPT. El atlas sin datos salia igual de bien formado:
 # mismas paginas, marco, leyenda y titulo, y sin error. Lo que cambiaba era el PESO,
 # porque dentro no habia geometria. Un marco vacio son decenas de KB; con datos, MB.
+# El umbral depende del documento: con un atlas de pocas capas, bajalo con ARCMAP_DDP_MIN_KB.
+MIN_KB = int(os.environ.get("ARCMAP_DDP_MIN_KB", "300"))
 tam = os.path.getsize(PDF) if os.path.exists(PDF) else 0
-comprobar("el PDF lleva datos dentro (>300 KB)", tam > 300000, "tamano=%d bytes" % tam)
+comprobar("el PDF lleva datos dentro (>%d KB)" % MIN_KB, tam > MIN_KB * 1000, "tamano=%d bytes" % tam)
 sys.stdout.write("      -> %d bytes%s" % (tam, chr(10)))
 
 # Y que la copia no se quede en la carpeta del usuario, que es el efecto lateral
@@ -163,8 +183,8 @@ if mxd:
         restos = [n for n in os.listdir(carpeta) if n.startswith("~arcmap-mcp-snap")]
     except Exception:
         restos = None
-    comprobar("no queda snapshot junto al original",
-              restos == [] or restos is None, "restos=%s" % (restos,))
+    # Sin poder listar la carpeta no se sabe: eso no es verde (T-07).
+    comprobar("no queda snapshot junto al original", restos == [], "restos=%s" % (restos,))
 
 if os.path.exists(PDF):
     os.remove(PDF)

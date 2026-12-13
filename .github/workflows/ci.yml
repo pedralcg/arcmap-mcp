@@ -6,12 +6,20 @@
 # - el servidor MCP (py3) y su protocolo con el puente;
 # - el runner arcpy y los scripts standalone (py2.7), con un arcpy de mentira
 #   (tests/casos_runner_py27.py), que es como los prueba ya la suite local.
+# Y en Windows, ademas, los tests que solo tienen sentido ahi (procesos hijo sin
+# ventana, CPU a cero, stdin heredado) y que los .ps1 se parsean.
+#
+# Las acciones van fijadas por SHA (con su version al lado) y el token solo lee:
+# una etiqueta movida en un repo de terceros no puede cambiar lo que corre aqui.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   tests:
@@ -24,10 +32,10 @@ jobs:
         # 3.10 es el suelo que exige el paquete mcp (install.ps1 lo comprueba).
         python: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Instalar Python 2.7
         run: sudo apt-get update && sudo apt-get install -y python2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: ${{ matrix.python }}
       - name: Dependencias del servidor MCP
@@ -38,3 +46,29 @@ jobs:
         env:
           ARCMAP_PYTHON27: /usr/bin/python2
         run: python -m unittest discover -s tests -v
+
+  windows:
+    name: tests en Windows (py3.12) y parseo de los .ps1
+    # Sin Python 2.7 ni ArcGIS: los casos py2.7 y el auditor se saltan solos. Lo que
+    # aporta este job son los 8 tests que en Linux no corren nunca, justo los de los dos
+    # fallos de produccion de export_mxd_lote (CPU a cero y stdin heredado).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Dependencias del servidor MCP
+        run: python -m pip install -r requirements.txt
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: Parsear los .ps1 (PowerShell 5.1, el que usa el instalador)
+        shell: powershell
+        run: |
+          $mal = 0
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $errores = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errores)
+            if ($errores) { $mal++; $errores | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } }
+          }
+          if ($mal) { exit 1 }

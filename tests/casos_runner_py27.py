@@ -1211,6 +1211,97 @@ def gp_fuera_capas_salida_solo_datos_que_existen():
 
 
 # --------------------------------------------------------------------------- #
+# 9 — operaciones sin ningun caso hasta la 2.20.0 (T-02 y mutaciones R2-R4 de la
+# revision del 2026-12-09). Cada caso deja MapDocument como estaba.
+# --------------------------------------------------------------------------- #
+
+_MAPDOC_ORIGINAL = ARCPY.mapping.MapDocument
+
+
+@caso
+def topographic_profile_no_pisa_una_salida_existente():
+    EXISTENTES.clear()
+    del LLAMADAS[:]
+    EXISTENTES.add(u"C:\\salidas\\perfil.shp")
+    try:
+        runner.op_topographic_profile({"params": {"superficie": u"mdt.tif",
+                                                  "lineas": u"eje.shp",
+                                                  "salida": u"C:\\salidas\\perfil.shp"}})
+    except ValueError as ex:
+        assert u"ya existe" in unicode(ex), unicode(ex)
+        assert LLAMADAS == [], "se gasto el geoproceso pese a abortar: %r" % (LLAMADAS,)
+        return
+    finally:
+        EXISTENTES.clear()
+    raise AssertionError("con la salida ya escrita tenia que abortar")
+
+
+@caso
+def topographic_profile_interpola_la_salida_nueva():
+    EXISTENTES.clear()
+    del LLAMADAS[:]
+    r = runner.op_topographic_profile({"params": {"superficie": u"mdt.tif",
+                                                  "lineas": u"eje.shp",
+                                                  "salida": u"C:\\salidas\\perfil3d.shp"}})
+    assert LLAMADAS == [("InterpolateShape", u"C:\\salidas\\perfil3d.shp")], LLAMADAS
+    assert r["salida"] == u"C:\\salidas\\perfil3d.shp", r
+
+
+@caso
+def export_ddp_sin_extension_le_pone_pdf_una_vez():
+    try:
+        for pedida, esperada in ((_ATLAS[:-4], _ATLAS), (_ATLAS, _ATLAS)):
+            ddp = _con_atlas({u"EXP-01": 1})
+            runner.op_export_ddp({"mxd": "snapshot.mxd", "params": {"salida": pedida}})
+            assert ddp.exportado[0] == esperada, (pedida, ddp.exportado[0])
+    finally:
+        ARCPY.mapping.MapDocument = _MAPDOC_ORIGINAL
+
+
+class _Campo(object):
+    def __init__(self, nombre):
+        self.name = nombre
+
+
+class _Indice(object):
+    name = u"Cuadricula"
+
+
+class _DdpConIndice(object):
+    def __init__(self, n):
+        self.pageCount = n
+        self.pageNameField = _Campo(u"HOJA")
+        self.indexLayer = _Indice()
+
+
+def _listar_ddp(n, params):
+    ddp = _DdpConIndice(n)
+    ARCPY.mapping.MapDocument = lambda ruta: _MxdFalso(ddp)
+    ARCPY.da.SearchCursor = lambda capa, campos: iter([(u"H-%03d" % i,) for i in range(n)])
+    try:
+        return runner.op_list_ddp({"mxd": "snapshot.mxd", "params": params})
+    finally:
+        ARCPY.mapping.MapDocument = _MAPDOC_ORIGINAL
+        del ARCPY.da.SearchCursor
+
+
+@caso
+def list_ddp_por_defecto_trae_hasta_500_valores():
+    r = _listar_ddp(600, {})
+    assert len(r["valores"]) == 500, len(r["valores"])
+    assert r["valores_truncados"] is True, r
+    assert (r["campo_nombre"], r["capa_indice"], r["num_paginas"]) == (u"HOJA", u"Cuadricula", 600), r
+
+
+@caso
+def list_ddp_respeta_el_tope_pedido_y_no_trunca_si_cabe():
+    r = _listar_ddp(12, {"max_valores": 3})
+    assert r["valores"] == [u"H-000", u"H-001", u"H-002"] and r["valores_truncados"] is True, r
+    r = _listar_ddp(12, {})
+    assert len(r["valores"]) == 12 and r["valores_truncados"] is False, r
+
+
+# --------------------------------------------------------------------------- #
 
 def main():
     fallos = [r for r in RESULTADOS if not r["ok"]]

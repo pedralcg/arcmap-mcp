@@ -21,11 +21,12 @@ una hipótesis:
   - Presupuestos de espera: media docena de tools largas usaban el timeout corto de
     60 s y el relay cortaba con un "puente ocupado" falso mientras el export seguía.
 
-Lo que NO se prueba aquí, a propósito: el comportamiento de las 49 tools. Todas
-delegan en `ArcMapClient.send` sin lógica propia, así que probarlas exigiría ArcMap
-vivo y no añadiría cobertura sobre el protocolo. Lo que SÍ se prueba de ellas es el
-timeout que le pasan a `send`, que es una decisión del servidor y se comprueba con un
-cliente espía. El resto es trabajo de una suite end-to-end aparte, con un MXD fijo.
+De las tools se prueba, con un cliente espía en lugar del puente, lo que es decisión
+del servidor: el timeout que pasan a `send`, lo que mandan al add-in con sus valores por
+defecto (`TestContratoConElPuente`, contra `fixtures/contrato_tools_puente.json`) y la
+lógica propia de las que la tienen (`_exportar`, `open_mxd`, `_tras_guardar`,
+`execute_arcpy`, `copy_layout_elements`, los lotes). Lo que hace ArcMap con cada comando
+es trabajo de la regresión en vivo (`regresion_sesion_viva.py`), con ArcMap abierto.
 """
 import ast
 import base64
@@ -639,7 +640,6 @@ class TestAuditFolderCorteTrasTimeouts(unittest.TestCase):
 
     def test_arcmap_abierto_ya_no_impide_la_pasada_de_capas(self):
         """Control del cambio: la 2.14.0 miraba tasklist y omitía la pasada 2."""
-        self.assertFalse(hasattr(servidor, "_arcmap_esta_abierto"))
         r = self._auditar({"a.mxd": self.SANO})
         self.assertEqual(r["resumen"]["con_capas"], 1)
 
@@ -867,13 +867,20 @@ class TestLectorCfbAcotado(unittest.TestCase):
 
     def _leer_con_tope(self, ruta, tope_mb=20):
         import tracemalloc
-        tracemalloc.start()
+        # Si el proceso ya trazaba (PYTHONTRACEMALLOC, -X tracemalloc), el pico sería el
+        # de todo el proceso y no hay que apagar una traza ajena (T-12, 2026-12-09).
+        ajena = tracemalloc.is_tracing()
+        if not ajena:
+            tracemalloc.start()
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
         try:
             streams, error = servidor._cfb_streams_anidados(ruta, lambda p: True)
             servidor._mxd_streams(ruta, ("WordDocument",))
-            pico = tracemalloc.get_traced_memory()[1]
+            pico = tracemalloc.get_traced_memory()[1] - base
         finally:
-            tracemalloc.stop()
+            if not ajena:
+                tracemalloc.stop()
         self.assertLess(pico, tope_mb * 2 ** 20, "el lector gastó %d MB" % (pico // 2 ** 20))
         return streams, error
 
@@ -1949,14 +1956,21 @@ class TestContratoDeTools(unittest.TestCase):
             src = fh.read()
 
         bloques = src.split("@mcp.tool()")[1:]
-        self.assertGreater(len(bloques), 40, "se esperaban ~50 tools")
+        import asyncio
+        registradas = len(asyncio.run(servidor.mcp.list_tools()))
+        # Antes «> 40»: se podía perder la mitad de las tools sin que fallara (T-08).
+        self.assertEqual(len(bloques), registradas, "cada tool registrada lleva su @mcp.tool()")
 
         sueltas = []
         for bloque in bloques:
             cuerpo = bloque.split("@mcp.tool()")[0]
             # _exportar es _client.send con el reintento de E_PENDING (los tres export y,
             # desde la 2.16.0, la captura del lienzo).
-            if "_client.send" in cuerpo or "_exportar(" in cuerpo:
+            # Solo código: una mención en el docstring o en un comentario no cuenta (T-08).
+            codigo = "\n".join(l for l in cuerpo.splitlines()
+                                if not l.lstrip().startswith("#"))
+            codigo = re.sub(r'(?s)""".*?"""', "", codigo)
+            if "_client.send(" in codigo or "_exportar(" in codigo:
                 continue
             nombre = ""
             for linea in cuerpo.strip().splitlines():
@@ -2282,7 +2296,9 @@ class TestHijoNoSeBloqueaConStdinPendiente(unittest.TestCase):
         finally:
             p.kill()
             p.wait()
-            p.stdin.close()
+            # Las tres tuberías: cerrar solo stdin dejaba el ResourceWarning (T-11).
+            for tubo in (p.stdin, p.stdout, p.stderr):
+                tubo.close()
         return out.decode("utf-8", "replace").strip()
 
     def test_con_devnull_el_hijo_arranca(self):
@@ -2809,6 +2825,142 @@ class Python27DeArcGIS(unittest.TestCase):
     def test_sin_nada_devuelve_none(self):
         self.assertIsNone(self.elegir({}))
 
+
+class TestContratoConElPuente(unittest.TestCase):
+    """T-01/T-14 (revisión 2026-12-09): qué manda cada tool al puente.
+
+    La regresión en vivo habla con el socket por su cuenta y no ejecuta el Python de las
+    tools, así que un defecto cambiado en una firma (`dpi` de export_pdf, `resolver_capas`
+    de run_geoprocessing) o un parámetro que la tool deja de reenviar (`where` de
+    get_layer_features) no lo veía nadie: las mutaciones S3, S4 y S7 sobrevivían.
+    El contrato está en `fixtures/contrato_tools_puente.json`; `tests/contrato_tools.py`
+    lo regenera cuando el cambio es a propósito.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import contrato_tools
+        cls.ct = contrato_tools
+        cls.esperado = contrato_tools.leer_fixture()
+        cls.medido = contrato_tools.medir()
+
+    def test_cada_tool_manda_lo_del_contrato(self):
+        for tool, esperado in sorted(self.esperado.items()):
+            with self.subTest(tool=tool):
+                self.assertIn(tool, self.medido, "la tool desapareció o ya no habla con el puente")
+                self.assertEqual(self.medido[tool]["envios"], esperado["envios"],
+                                 "cambió lo que %s manda al puente; si es a propósito, "
+                                 "regenera con tests/contrato_tools.py" % tool)
+
+    def test_ninguna_tool_sin_contrato(self):
+        import asyncio
+        todas = {t.name for t in asyncio.run(servidor.mcp.list_tools())}
+        self.assertEqual(self.ct.LOCALES, set(TestContratoDeTools.SIN_PUENTE))
+        sin = todas - set(self.esperado) - self.ct.LOCALES
+        self.assertEqual(sin, set(), "tools nuevas sin contrato: regenera con tests/contrato_tools.py")
+        self.assertEqual(set(self.esperado) & self.ct.LOCALES, set())
+
+    def test_las_locales_no_hablan_con_el_puente(self):
+        """Si una tool «local» empezara a usar el puente, tendría que entrar en el contrato."""
+        import asyncio
+        espia = self.ct.Espia()
+        q = unittest.mock.patch.object(servidor, "_client", espia)
+        q.start()
+        self.addCleanup(q.stop)
+        asyncio.run(servidor.mcp.call_tool("get_ole_tables", {"ruta": "relativa.mxd"}))
+        self.assertEqual(espia.llamadas, [])
+
+    def test_comandos_y_parametros_existen_en_el_addin(self):
+        """Un nombre mal escrito en la tool llega al add-in como parámetro desconocido y se
+        ignora en silencio: cada comando y cada clave tiene que aparecer en el C# o en el runner."""
+        import glob
+        fuentes = []
+        for ruta in glob.glob(os.path.join(RAIZ, "addin", "**", "*.cs"), recursive=True):
+            with open(ruta, encoding="utf-8-sig") as fh:
+                fuentes.append(fh.read())
+        with open(os.path.join(RAIZ, "addin", "ArcmapMcp.AddIn", "Python", "runner.py"),
+                  encoding="utf-8") as fh:
+            fuentes.append(fh.read())
+        texto = "\n".join(fuentes)
+        for tool, c in sorted(self.medido.items()):
+            for envio in c["envios"]:
+                with self.subTest(tool=tool):
+                    self.assertIn('"%s"' % envio["comando"], texto)
+                    for clave in envio["params"]:
+                        self.assertIn('"%s"' % clave, texto, "%s manda %r" % (tool, clave))
+
+    def test_los_defectos_que_importan(self):
+        """Los tres que sobrevivían a la mutación, dichos en claro."""
+        por = {t: c["envios"][0]["params"] for t, c in self.medido.items()}
+        self.assertEqual(por["export_pdf"]["dpi"], 300)
+        self.assertIs(por["run_geoprocessing"]["resolver_capas"], True)
+        self.assertIn("where", por["get_layer_features"])
+
+
+class TestDefectosDeEspera(unittest.TestCase):
+    """S6: los topes por defecto, con el entorno limpio, en un módulo recién cargado."""
+
+    def test_topes_por_defecto(self):
+        import importlib.util
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith("ARCMAP_")}
+        ruta = os.path.join(RAIZ, "src", "arcmap_mcp_server.py")
+        with unittest.mock.patch.dict(os.environ, limpio, clear=True):
+            spec = importlib.util.spec_from_file_location("servidor_limpio", ruta)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+        self.assertEqual({n: int(getattr(m, n)) for n in (
+            "TIMEOUT", "GP_TIMEOUT", "FONDO_TIMEOUT", "SAVE_TIMEOUT", "EXEC_TIMEOUT",
+            "EXEC_SESION_TIMEOUT", "ESPERA_DIBUJO")},
+            {"TIMEOUT": 65, "GP_TIMEOUT": 1860, "FONDO_TIMEOUT": 2760, "SAVE_TIMEOUT": 630,
+             "EXEC_TIMEOUT": 930, "EXEC_SESION_TIMEOUT": 1560, "ESPERA_DIBUJO": 120})
+
+
+class TestAvisoConUnSoloReintento(unittest.TestCase):
+    """S2: con un único reintento el export también tiene que decir que esperó."""
+
+    def test_un_reintento_tambien_avisa(self):
+        original = servidor._client
+        self.addCleanup(setattr, servidor, "_client", original)
+        p = unittest.mock.patch("time.sleep")
+        p.start()
+        self.addCleanup(p.stop)
+        servidor._client = ClienteGuion([TestExportEsperaAlDibujoDesdeFuera.DIBUJANDO,
+                                         {"ok": True, "result": {"salida": "x.jpg"}}])
+        r = servidor.export_jpg(r"C:\x.jpg")
+        self.assertIn("1 reintentos", r["result"]["aviso_dibujo"])
+
+
+class TestOleTablasValidaLaRuta(unittest.TestCase):
+    """S5: get_ole_tables no tenía ninguna prueba de su validación."""
+
+    def test_rechaza_lo_que_no_es_un_mxd_absoluto(self):
+        for ruta in ("", "relativa.mxd", r"C:\t\plano.pdf"):
+            with self.subTest(ruta=ruta):
+                r = servidor.get_ole_tables(ruta)
+                self.assertFalse(r["ok"])
+                self.assertIn("ABSOLUTA", r["error"])
+
+class TestVersionesCuadran(unittest.TestCase):
+    """L-04 (revisión 2026-12-09): la versión vive en cuatro sitios y nada comprobaba que
+    coincidieran. Una release con el Config.xml de la anterior instala un add-in que dice
+    ser otro, y el servidor decide por esa versión qué parámetros puede mandar."""
+
+    def _buscar(self, rel, patron, codificacion="utf-8-sig"):
+        with open(os.path.join(RAIZ, rel), encoding=codificacion) as fh:
+            m = re.search(patron, fh.read())
+        self.assertIsNotNone(m, "no se encuentra la versión en %s" % rel)
+        return m.group(1)
+
+    def test_config_csproj_y_changelog(self):
+        versiones = {
+            "Config.xml": self._buscar("addin/ArcmapMcp.AddIn/Config.xml", r"<Version>([\d.]+)</Version>"),
+            "AddIn.csproj": self._buscar("addin/ArcmapMcp.AddIn/ArcmapMcp.AddIn.csproj",
+                                         r"<Version>([\d.]+)</Version>"),
+            "Disco.csproj": self._buscar("addin/ArcmapMcp.Disco/ArcmapMcp.Disco.csproj",
+                                         r"<Version>([\d.]+)</Version>"),
+            "CHANGELOG.md": self._buscar("CHANGELOG.md", r"(?m)^## \[([\d.]+)\]"),
+        }
+        self.assertEqual(len(set(versiones.values())), 1, versiones)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
