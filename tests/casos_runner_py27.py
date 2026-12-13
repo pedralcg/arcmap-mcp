@@ -400,7 +400,9 @@ class _MxdFalso(object):
 
 
 # Ruta absoluta que no existe: export_ddp rechaza las relativas y no sobrescribe.
-_ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode("mbcs")
+# Con la codificacion de nombres del sistema, no "mbcs": esa solo existe en Windows y el CI
+# corre los casos en Linux.
+_ATLAS = os.path.join(_TMP, "atlas_no_existe", "atlas.pdf").decode(sys.getfilesystemencoding() or "utf-8")
 
 
 def _con_atlas(paginas):

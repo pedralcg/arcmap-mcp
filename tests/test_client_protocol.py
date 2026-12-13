@@ -2713,7 +2713,9 @@ class LoteDocumentoAbierto(unittest.TestCase):
 
     def test_mismo_fichero_por_otra_ruta(self):
         # Mismo fichero escrito de otra forma (mayúsculas y un '.' de más): por texto no casaba.
-        otra = os.path.join(self.dir, ".", "PLANO_01.MXD")
+        # Las mayúsculas solo en Windows: en Linux (el CI) serían otro fichero.
+        nombre = "PLANO_01.MXD" if os.name == "nt" else os.path.basename(self.mxd)
+        otra = os.path.join(self.dir, ".", nombre)
         self.assertTrue(servidor._es_documento_abierto(otra, self.mxd, []))
 
     def test_titulo_de_otro_arcmap_aunque_haya_puente(self):
