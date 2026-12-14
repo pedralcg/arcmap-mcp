@@ -3,6 +3,23 @@
 Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es/); versionado
 [SemVer](https://semver.org/lang/es/).
 
+## [2.20.1] - 2026-12-14
+
+Dos arreglos que la revisión de la 2.20.0 dejó como «plausibles» y que se han reproducido en
+vivo. Sin herramientas nuevas: 80, como en la 2.20.0.
+
+### Corregido
+
+- **`run_geoprocessing(fuera_de_arcmap=True)` con una capa con tabla unida.** La capa se pasaba
+  por la ruta de su fuente, que no lleva la unión: el geoproceso salía sin los campos unidos y
+  respondía `ok`. Ahora da error, como ya pasaba con una definition query o una selección, y
+  propone lanzarlo dentro de ArcMap o exportar antes la capa con la unión.
+- **Comandos en mitad de un dibujado tras cambiar de vista.** El add-in no ejecuta un comando
+  mientras ArcMap dibuja, pero solo vigilaba la pantalla de la vista activa: al pasar de datos a
+  composición (o al revés) la vista nueva se vigilaba tarde y el primer comando podía correr en
+  pleno dibujado (medido: a 0,4 s de un dibujado de 9 s). Ahora se vigilan desde el principio
+  la composición y todos los data frames del documento.
+
 ## [2.20.0] - 2026-12-13
 
 Una versión de arreglos, sin herramientas nuevas: sale de una revisión completa del código

@@ -1280,6 +1280,20 @@ namespace ArcmapMcp.AddIn.Handlers
                     throw new ArgumentException("La capa '" + lyr.Name + "' tiene " + sel.SelectionSet.Count
                         + " entidades seleccionadas. Fuera de ArcMap se procesaría la fuente ENTERA:"
                         + " usa fuera_de_arcmap=false, que respeta la selección, o limpia la selección.");
+                // Una tabla unida (AddJoin) vive solo en la sesión: la ruta de la fuente no la
+                // lleva, y el geoproceso de fuera sacaba la capa SIN los campos unidos y con
+                // ok: true (reproducido el 2026-12-14 con CopyFeatures).
+                var rel = lyr as IDisplayRelationshipClass;
+                bool unida = false;
+                if (rel != null)
+                {
+                    try { unida = rel.RelationshipClass != null; }
+                    catch { /* sin información de la unión: se trata como sin unir */ }
+                }
+                if (unida)
+                    throw new ArgumentException("La capa '" + lyr.Name + "' tiene una tabla unida. Fuera de"
+                        + " ArcMap se procesaría la fuente SIN los campos unidos: usa fuera_de_arcmap=false,"
+                        + " que la respeta, o exporta antes la capa con la unión.");
                 string workspace;
                 string ruta = DataAccess.RutaFuente(lyr, out workspace);
                 if (string.IsNullOrEmpty(ruta))
