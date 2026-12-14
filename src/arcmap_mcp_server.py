@@ -2811,7 +2811,8 @@ def run_geoprocessing(tool: str, params: list = None,
     ArcMap queda libre; úsalo con geoprocesos largos sobre datos en disco. Diferencias:
     - las capas de la TOC se pasan por la RUTA de su fuente (`capas_por_ruta` en la
       respuesta); una capa con definition query o selección da error en vez de
-      procesarse entera sin avisar;
+      procesarse entera sin avisar, y una con tabla unida (AddJoin) también, en vez
+      de procesarse sin los campos unidos;
     - `anadir_al_mapa` (defecto True) añade al mapa las salidas que son capas;
     - `sobrescribir=False` (defecto): una salida que ya existe falla antes de calcular.
       Con True tampoco se puede sobrescribir un dato que esté o haya estado cargado
