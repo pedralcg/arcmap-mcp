@@ -90,7 +90,7 @@ firmas, ejemplos y los matices de ejecución de cada grupo).
 Qué significa «probado», que conviene decirlo con precisión:
 
 - `tests/regresion_sesion_viva.py` hace **585 comprobaciones contra una sesión de ArcMap
-  real** (2.20.0) y cubre **58 de las 80** tools, con sus casos de error. Prueba lo que hace
+  real** (2.20.1) y cubre **58 de las 80** tools, con sus casos de error. Prueba lo que hace
   el add-in con cada comando; sus datos de prueba no van en el repo (ver
   `tests/fixtures_regresion.py`). 🔴 **Modifica el
   documento abierto** (añade capas, cambia simbología, lanza geoprocesos): se lanza contra
