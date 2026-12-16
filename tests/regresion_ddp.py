@@ -17,6 +17,8 @@ esta sincronizada viaja un instante a la nube. El script comprueba que no queda 
 
 Uso:  abrir en ArcMap un mxd con DDP habilitadas y
       python tests/regresion_ddp.py        (sale 1 si algo falla)
+Para no usar uno de produccion, tests/generar_fixtures.py deja un atlas preparado (activarlo es a
+mano, ver su cabecera); con sus dos capas hace falta ARCMAP_DDP_MIN_KB=5.
 
 Por que existe: el defecto grave de la 2.12.0 era que la copia del documento rompia las
 rutas relativas, y entonces `export_ddp` sacaba el atlas con su marco, su leyenda y su

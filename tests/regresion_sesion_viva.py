@@ -8,7 +8,7 @@ esto EXIGE ArcMap abierto con el puente arrancado, y por eso no lleva prefijo
 Uso:  python tests/regresion_sesion_viva.py     (sale 1 si algo falla)
 
 Para que sirve: despues de tocar el add-in y reinstalarlo, confirmar que no se ha
-roto nada por el camino. Son unas 580 comprobaciones (2.20.0), cada bloque con su
+roto nada por el camino. Son 584 comprobaciones (2.20.1), cada bloque con su
 control.
 
 Habla con el puente por su propio socket: prueba lo que hace el ADD-IN con cada
@@ -20,9 +20,9 @@ C:\\temp\\arcmap-mcp-regresion. Guarda copias del documento (save_mxd_as a
 copia_regresion.mxd), escribe datos de geoproceso y hace un AddJoin; nunca guarda encima del
 fichero que abriste ni toca datos de fuera de esa carpeta.
 
-QUE DOCUMENTO ABRIR: una COPIA recien hecha de un .mxd de pruebas sin las capas de
-los fixtures: la de ..\\arcmap-mcp-fixtures\\documentos\\maplex_ligero.mxd, que ademas
-usa Maplex (ver tests/fixtures_regresion.py). NO `copia_regresion.mxd`: es una SALIDA de este script (save_mxd_as),
+QUE DOCUMENTO ABRIR: el que deja `python tests/fixtures_regresion.py --copia`, una copia de la
+plantilla sintetica con sus datos al lado (usa Maplex y rutas relativas: el .mxd suelto tendria
+todas las capas rotas). NO `copia_regresion.mxd`: es una SALIDA de este script (save_mxd_as),
 trae ya real_NUEVO.tif y el script la borra al final. Abrirla da una cascada de
 falsos fallos por capas duplicadas (2026-10-01).
 El objetivo es detectar si algo se rompio al reinstalar el add-in cinco veces.
@@ -54,7 +54,6 @@ NOMBRE_VEC = "Áreas Naturales de Interés Turístico"
 # valores unicos: el caso que el modo clasificado no puede cubrir.
 VIS_DIR = fx.VIS_DIR
 VIS_TIF = fx.VIS_TIF
-VIS = "Vis_plataformas_acumulado_sin_pantalla.tif"
 LYR_VIS = fx.LYR_VIS
 LYR_GRUPO = fx.LYR_GRUPO
 
@@ -155,16 +154,16 @@ t("set_raster_symbology", {"capa": "real_NUEVO.tif", "modo": "estirado"})
 sys.stdout.write("--- raster categorico y .lyr (2.11.0) ---" + chr(10))
 # Un raster categorico NO se clasifica: 'unico' es su unica via, y el valor de
 # fondo va en 'transparentes' o tapa el mapa.
-t("add_layer", {"fuente": VIS_TIF, "nombre": "Acumulado sin pantalla"}, nota="(add_layer con nombre)")
-t("set_raster_symbology", {"capa": "Acumulado sin pantalla", "modo": "unico", "valores": [1, 2],
+t("add_layer", {"fuente": VIS_TIF, "nombre": "Visibilidad acumulada"}, nota="(add_layer con nombre)")
+t("set_raster_symbology", {"capa": "Visibilidad acumulada", "modo": "unico", "valores": [1, 2],
                            "colores": [[255, 176, 0], [122, 0, 0]],
                            "etiquetas": ["una", "las dos"],
                            "transparentes": [0], "transparencia": 30})
-t("apply_symbology_from_layer", {"capa": "Acumulado sin pantalla", "lyr_file": LYR_VIS},
+t("apply_symbology_from_layer", {"capa": "Visibilidad acumulada", "lyr_file": LYR_VIS},
   nota="(.lyr sobre capa RASTER)")
 t("add_layer", {"fuente": LYR_GRUPO}, nota="(.lyr de GRUPO)")
-t("remove_layer", {"capa": "5. Análisis de visibilidad"})
-t("remove_layer", {"capa": "Acumulado sin pantalla"})
+t("remove_layer", {"capa": "Grupo de visibilidad"})
+t("remove_layer", {"capa": "Visibilidad acumulada"})
 t("set_raster_symbology", {"capa": "real_NUEVO.tif", "modo": "unico"},
   espera_ok=False, nota="(modo unico sin 'valores')")
 
@@ -1692,9 +1691,8 @@ r = resultado_de(t("set_labels", {"capa": "regresion_h", "negrita": True}, nota=
 tams = [k.get("tamano") for k in (r.get("clases") or [])]
 comprobar("set_labels solo negrita: el tamano no se mueve", bool(tams) and all(x == 8.5 for x in tams), tams)
 t("set_labels", {"capa": "regresion_h", "activar": False}, nota="(apagar)")
-# Valores unicos SIN clases (en maplex_ligero.mxd): edit_symbol respondia ok sin cambiar nada.
-SIN_CLASES = ("Plano 02 - Emplazamiento General/Afección a figuras de protección/"
-              "Afección a figuras de protección")
+# Valores unicos SIN clases (en la plantilla): edit_symbol respondia ok sin cambiar nada.
+SIN_CLASES = "Grupo A/Grupo B/Sin clases"
 e = resultado_de(enviar("edit_symbol", {"capa": SIN_CLASES}))
 if e.get("renderer") == "valores_unicos" and e.get("clases") == []:
     r = t("edit_symbol", {"capa": SIN_CLASES, "patron_linea": "punteada"}, espera_ok=False,
@@ -1704,49 +1702,49 @@ if e.get("renderer") == "valores_unicos" and e.get("clases") == []:
 else:
     saltar("  [-- ] sin la capa de valores unicos sin clases en este documento: no se prueba" + chr(10))
 # Simbolos de varias capas: la lectura decia «relleno» a secas y luego trama fallaba (2026-10-10).
-# En maplex_ligero.mxd, ZEPA tiene relleno multicapa y LIC - ZEC el borde multicapa.
+# La plantilla trae una capa con el relleno multicapa y otra con el borde.
 clases_h = resultado_de(enviar("edit_symbol", {"capa": "regresion_h"})).get("clases") or [{}]
 comprobar("control: un simbolo simple no trae capas_simbolo ni capas_borde",
           "capas_simbolo" not in clases_h[0] and "capas_borde" not in clases_h[0], str(clases_h[0])[:110])
-zepa = resultado_de(enviar("edit_symbol", {"capa": "ZEPA"}))
-lic = resultado_de(enviar("edit_symbol", {"capa": "LIC - ZEC"}))
-if zepa.get("clases") and lic.get("clases"):
-    comprobar("multicapa: ZEPA trae capas_simbolo", (zepa["clases"][0].get("capas_simbolo") or 0) >= 1,
-              str(zepa["clases"][0])[:110])
-    comprobar("multicapa: LIC - ZEC trae capas_borde", (lic["clases"][0].get("capas_borde") or 0) >= 1,
-              str(lic["clases"][0])[:110])
+con_relleno = resultado_de(enviar("edit_symbol", {"capa": "Relleno multicapa"}))
+con_borde = resultado_de(enviar("edit_symbol", {"capa": "Borde multicapa"}))
+if con_relleno.get("clases") and con_borde.get("clases"):
+    comprobar("multicapa: el relleno trae capas_simbolo", (con_relleno["clases"][0].get("capas_simbolo") or 0) >= 1,
+              str(con_relleno["clases"][0])[:110])
+    comprobar("multicapa: el borde trae capas_borde", (con_borde["clases"][0].get("capas_borde") or 0) >= 1,
+              str(con_borde["clases"][0])[:110])
 else:
-    saltar("  [-- ] sin ZEPA / LIC - ZEC en este documento: no se prueba el multicapa" + chr(10))
+    saltar("  [-- ] sin las capas multicapa en este documento: no se prueba el multicapa" + chr(10))
 # copy_layout_elements: el logo del cajetin de la plantilla.
 PLANTILLA = fx.PLANTILLA
 n0 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
-r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["FEADER"]}, nota="(copiar logo)"))
+r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["LOGO_PRUEBA"]}, nota="(copiar logo)"))
 n1 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
 comprobar("copy_layout_elements: una imagen mas en el layout", len(r.get("copiados") or []) == 1 and n1 == n0 + 1,
           "%s -> %s" % (n0, n1))
-r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["FEADER"], "quitar": ["FEADER"]},
+r = resultado_de(t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["LOGO_PRUEBA"], "quitar": ["LOGO_PRUEBA"]},
                    nota="(reemplazar)"))
 n2 = len(resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or [])
 comprobar("copy_layout_elements con quitar: las mismas imagenes", r.get("quitados") == 1 and n2 == n1, "%s / %s" % (n2, n1))
 # extract_picture (2.19.0): el logo recien copiado, a PNG, y se reabre con sus pixeles.
-PNG_FEADER = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "feader_2190.png"
-if os.path.exists(PNG_FEADER):
-    os.remove(PNG_FEADER)
-# El documento de pruebas es copia de la PLANTILLA, asi que ya traia su FEADER: tras copiar hay
+PNG_LOGO = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "logo_2190.png"
+if os.path.exists(PNG_LOGO):
+    os.remove(PNG_LOGO)
+# El documento de pruebas es copia de la PLANTILLA, asi que ya traia su LOGO_PRUEBA: tras copiar hay
 # dos con ese nombre y la tool no elige (2026-11-27, primera pasada). Se desempata con 'indice'.
-feader = [e for e in resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or []
-          if e.get("nombre") == "FEADER"]
-if len(feader) > 1:
-    r = t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER"}, espera_ok=False, nota="(dos FEADER: no elige)")
+logos = [e for e in resultado_de(enviar("list_layout_elements", {"tipo": "PICTURE_ELEMENT"})).get("elementos") or []
+          if e.get("nombre") == "LOGO_PRUEBA"]
+if len(logos) > 1:
+    r = t("extract_picture", {"ruta": PNG_LOGO, "nombre": "LOGO_PRUEBA"}, espera_ok=False, nota="(dos LOGO_PRUEBA: no elige)")
     comprobar("extract_picture: con homonimos lista las candidatas", "no se elige" in str((r or {}).get("error")),
               str((r or {}).get("error"))[:110])
-r = resultado_de(t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1}, nota="(logo a PNG)"))
-comprobar("extract_picture: PNG escrito con medidas", os.path.isfile(PNG_FEADER)
+r = resultado_de(t("extract_picture", {"ruta": PNG_LOGO, "nombre": "LOGO_PRUEBA", "indice": 1}, nota="(logo a PNG)"))
+comprobar("extract_picture: PNG escrito con medidas", os.path.isfile(PNG_LOGO)
           and (r.get("ancho_px") or 0) > 0 and (r.get("alto_px") or 0) > 0, str(r)[:110])
-r = t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1}, espera_ok=False, nota="(ya existe)")
+r = t("extract_picture", {"ruta": PNG_LOGO, "nombre": "LOGO_PRUEBA", "indice": 1}, espera_ok=False, nota="(ya existe)")
 comprobar("extract_picture: el error es el de ya existe", "Ya existe" in str((r or {}).get("error")),
           str((r or {}).get("error"))[:110])
-r = resultado_de(t("extract_picture", {"ruta": PNG_FEADER, "nombre": "FEADER", "indice": 1, "sobrescribir": True},
+r = resultado_de(t("extract_picture", {"ruta": PNG_LOGO, "nombre": "LOGO_PRUEBA", "indice": 1, "sobrescribir": True},
                    nota="(sobrescribir)"))
 comprobar("extract_picture: sobrescribe y lo dice", r.get("sobrescrito") is True, str(r)[:110])
 # describe_layout (2.19.0): los mismos elementos que list_layout_elements, con medidas.
@@ -1765,9 +1763,9 @@ comprobar("describe_layout: los textos traen fuente y tamano", all(
 r = resultado_de(t("describe_layout", {"tipo": "PICTURE_ELEMENT"}, nota="(solo imagenes)"))
 comprobar("describe_layout(tipo): solo imagenes", all(e.get("tipo") == "PictureElement" for e in r.get("elementos") or []))
 t("describe_layout", {"tipo": "NO_EXISTE"}, espera_ok=False, nota="(tipo invalido)")
-t("extract_picture", {"ruta": PNG_FEADER, "nombre": "no_existe_2190"}, espera_ok=False, nota="(nombre que no hay)")
+t("extract_picture", {"ruta": PNG_LOGO, "nombre": "no_existe_2190"}, espera_ok=False, nota="(nombre que no hay)")
 if n2 > 1:
-    t("extract_picture", {"ruta": PNG_FEADER, "sobrescribir": True}, espera_ok=False,
+    t("extract_picture", {"ruta": PNG_LOGO, "sobrescribir": True}, espera_ok=False,
       nota="(varias imagenes y sin selector: no elige)")
 r = t("copy_layout_elements", {"origen": PLANTILLA, "nombres": ["no_existe_2170"]}, espera_ok=False,
       nota="(nombre que no hay)")
@@ -1797,10 +1795,10 @@ if unicos:
               str([d for a, d in zip(textos_antes, textos_despues) if a != d])[:110])
 else:
     saltar("  [-- ] sin un texto unico en el layout: no se prueba set_text_element" + chr(10))
-PUNTOS_RDS = "C:" + SEP + "temp" + SEP + "arcmap-mcp-regresion" + SEP + "disco" + SEP + "puntos_rds.shp"
+PUNTOS_RDS = fx.PUNTOS
 etq0 = resultado_de(enviar("set_labels", {"capa": NOMBRE_VEC}))
 if os.path.exists(PUNTOS_RDS) and etq0.get("clases"):
-    # La capa de origen rotula [Id], que la de destino no tiene. puntos_rds.shp lo crea regresion_disco.py.
+    # La capa de origen rotula [Id], que la de destino no tiene.
     t("add_layer", {"fuente": PUNTOS_RDS, "nombre": "regresion_origen_id"})
     t("set_labels", {"capa": "regresion_origen_id", "expresion": "[Id]"})
     t("set_labels", {"capa": NOMBRE_VEC, "copiar_de": "regresion_origen_id"}, espera_ok=False,
@@ -1812,7 +1810,7 @@ if os.path.exists(PUNTOS_RDS) and etq0.get("clases"):
               str([c.get("expresion") for c in etq1.get("clases", [])])[:110])
     t("remove_layer", {"capa": "regresion_origen_id"})
 else:
-    saltar("  [-- ] sin puntos_rds.shp (lo crea regresion_disco.py) o sin clases: no se prueba copiar_de"
+    saltar("  [-- ] sin puntos_rds.shp o sin clases: no se prueba copiar_de"
                      + chr(10))
 
 sys.stdout.write("--- issue #8: extension tras add/remove_layer y lectura de sin_relleno ---" + chr(10))

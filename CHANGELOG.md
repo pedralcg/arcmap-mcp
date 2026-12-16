@@ -3,6 +3,18 @@
 Formato inspirado en [Keep a Changelog](https://keepachangelog.com/es/); versionado
 [SemVer](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Pruebas
+
+- **Los datos de las regresiones manuales se crean con un script** (`tests/generar_fixtures.py`).
+  Antes dependían de copias de planos reales que solo existían en un equipo. Ahora todo es
+  inventado: datos, `.lyr`, un documento con Maplex, leyenda, dos marcos y rutas relativas, y otro
+  con un marco OLE de verdad. Las regresiones en vivo y de disco pasan con ellos. El atlas de Data
+  Driven Pages queda preparado, pero hay que activarlo a mano en ArcMap.
+- La regresión en vivo ya no depende de haber pasado antes la de disco, y
+  `fixtures_regresion.py --registrar` ya no falla con ArcMap abierto por los `.lock`.
+
 ## [2.20.1] - 2026-12-14
 
 Dos arreglos que la revisión de la 2.20.0 dejó como «plausibles» y que se han reproducido en

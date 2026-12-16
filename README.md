@@ -63,7 +63,8 @@ arcmap-mcp/
 │             test_runner_py27.py      ← el runner y el auditor bajo Python 2.7, sin arcpy
 │             regresion_sesion_viva.py ← barrido manual del catálogo (ArcMap vivo)
 │             regresion_ddp.py         ← barrido del atlas (Data Driven Pages, solo lectura)
-│             regresion_disco.py       ← edit_mxd_lote contra copias de un .mxd real (modo disco)
+│             regresion_disco.py       ← edit_mxd_lote contra copias de un .mxd de pruebas (modo disco)
+│             generar_fixtures.py      ← crea desde cero los datos de las tres regresiones
 │             sonda_puente.py          ← sonda manual de un comando suelto
 ├── INSTALAR.bat · ACTUALIZAR.bat · install.ps1 · LEEME.txt ← instalación de un clic
 ├── start-arcmap-mcp.ps1 · empaquetar.ps1 · requirements.txt · CHANGELOG.md · LICENSE · README.md
@@ -89,16 +90,17 @@ firmas, ejemplos y los matices de ejecución de cada grupo).
 
 Qué significa «probado», que conviene decirlo con precisión:
 
-- `tests/regresion_sesion_viva.py` hace **585 comprobaciones contra una sesión de ArcMap
+- `tests/regresion_sesion_viva.py` hace **584 comprobaciones contra una sesión de ArcMap
   real** (2.20.1) y cubre **58 de las 80** tools, con sus casos de error. Prueba lo que hace
-  el add-in con cada comando; sus datos de prueba no van en el repo (ver
-  `tests/fixtures_regresion.py`). 🔴 **Modifica el
+  el add-in con cada comando; sus datos de prueba son inventados y los crea
+  `tests/generar_fixtures.py` (ver `tests/fixtures_regresion.py`). 🔴 **Modifica el
   documento abierto** (añade capas, cambia simbología, lanza geoprocesos): se lanza contra
   un mxd de pruebas, nunca contra un proyecto.
 - `tests/regresion_ddp.py` cubre las tres tools del atlas (Data Driven Pages) con **14
   comprobaciones**, y es **de solo lectura** sobre el documento: necesita un mxd con atlas
-  habilitado, que en la práctica es siempre uno de producción. Exporta a `C:\temp`.
-- `tests/regresion_disco.py` prueba `edit_mxd_lote` contra copias de un .mxd real con **50
+  habilitado. `generar_fixtures.py` deja uno preparado, pero activar el atlas no se puede por
+  código: son tres clics en ArcMap. Exporta a `C:\temp`.
+- `tests/regresion_disco.py` prueba `edit_mxd_lote` contra copias de un .mxd sintético con **50
   comprobaciones**, cada una con su control (lo guardado se lee con arcpy en otro proceso; una
   ruta relativa que se pierde al guardar tiene que salir como no verificada).
 - Otros **241 tests** corren sin ArcMap: protocolo, argumentos, lectores de .mxd y de Word,

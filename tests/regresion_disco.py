@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""regresion_disco.py  --  edit_mxd_lote (modo disco, ADR-010) contra .mxd REALES.
+"""regresion_disco.py  --  edit_mxd_lote (modo disco, ADR-010) contra .mxd de pruebas.
 
 Como regresion_sesion_viva.py, es MANUAL: exige el add-in instalado (de su .esriaddin sale
 arcmap-mcp-disco.exe) y, para dos bloques, ArcMap abierto con el puente. Trabaja sobre COPIAS
@@ -41,8 +41,8 @@ OLE = fx.OLE
 VEC = fx.VEC
 DIR = os.path.join(fx.SALIDAS, "disco")
 OPS = [{"tool": "set_legend", "tamano": 8},
-       {"tool": "set_legend_item", "capa": "guia_planos", "quitar": True},
-       {"tool": "set_layer_visibility", "capa": "MUP", "visible": False}]
+       {"tool": "set_legend_item", "capa": "Guia", "quitar": True},
+       {"tool": "set_layer_visibility", "capa": "Montes", "visible": False}]
 
 ok_n = 0
 fallos = []
@@ -73,14 +73,14 @@ def huella(ruta):
 
 
 def leer_con_arcpy(mxd):
-    """Visibilidad de MUP y capas de la leyenda, leídas por arcpy en su propio proceso: un
+    """Visibilidad de Montes y capas de la leyenda, leídas por arcpy en su propio proceso: un
     testigo que no comparte código con el ejecutable."""
     codigo = (
         "import arcpy, json, sys\n"
         "m = arcpy.mapping.MapDocument(sys.argv[1])\n"
-        "lyr = [l for l in arcpy.mapping.ListLayers(m) if l.name == 'MUP']\n"
+        "lyr = [l for l in arcpy.mapping.ListLayers(m, '', m.activeDataFrame) if l.name == 'Montes']\n"
         "leg = arcpy.mapping.ListLayoutElements(m, 'LEGEND_ELEMENT')\n"
-        "print(json.dumps({'mup_visible': lyr[0].visible if lyr else None,\n"
+        "print(json.dumps({'montes_visible': lyr[0].visible if lyr else None,\n"
         "                  'leyenda': [l.name for l in leg[0].listLegendItemLayers()] if leg else None}))\n")
     py = s._python27_arcgis()
     script = os.path.join(DIR, "_leer.py")
@@ -91,6 +91,14 @@ def leer_con_arcpy(mxd):
 
 
 shutil.rmtree(DIR, ignore_errors=True)
+# La plantilla tiene rutas relativas (..\\base, ..\\vectorial): sus datos van al lado de DIR o las
+# copias nacen con todas las capas rotas. Solo lo que falte: un ArcMap abierto puede tenerlos.
+for sub in ("base", "vectorial"):
+    os.makedirs(os.path.join(fx.SALIDAS, sub), exist_ok=True)
+    for f in os.listdir(os.path.join(fx.FIXTURES, sub)):
+        hacia = os.path.join(fx.SALIDAS, sub, f)
+        if not f.lower().endswith(".lock") and not os.path.exists(hacia):
+            shutil.copy(os.path.join(fx.FIXTURES, sub, f), hacia)
 exe = s._disco_exe()
 sys.stdout.write("ejecutable: %s%s" % (exe, chr(10)))
 comprobar("hay arcmap-mcp-disco.exe", exe is not None and os.path.isfile(exe), exe)
@@ -103,26 +111,26 @@ t_lote = (time.time() - t0) / 2
 comprobar("lote: dos guardados y verificados", r.get("ok") and r["resumen"]["guardados"] == 2, json.dumps(r)[:300])
 comprobar("lote: copia .bak de cada uno", all(os.path.isfile(m + ".bak") for m in (a, b)))
 leido = leer_con_arcpy(a)
-comprobar("arcpy lee MUP apagada", leido.get("mup_visible") is False, leido)
-comprobar("arcpy lee la leyenda sin guia_planos", leido.get("leyenda") is not None
-          and "guia_planos" not in leido["leyenda"], leido)
+comprobar("arcpy lee Montes apagada", leido.get("montes_visible") is False, leido)
+comprobar("arcpy lee la leyenda sin Guia", leido.get("leyenda") is not None
+          and "Guia" not in leido["leyenda"], leido)
 control = leer_con_arcpy(BASE)
-comprobar("control: el original sigue con MUP encendida y guia_planos en la leyenda",
-          control.get("mup_visible") is True and "guia_planos" in (control.get("leyenda") or []), control)
+comprobar("control: el original sigue con Montes encendida y Guia en la leyenda",
+          control.get("montes_visible") is True and "Guia" in (control.get("leyenda") or []), control)
 
 sys.stdout.write("--- operaciones y variables por plano, set_extent en el lote (2026-10-10) ---" + chr(10))
 e1, e2 = copia("plano_e1"), copia("plano_e2")
 EXT = {e1: [600000, 4200000, 610000, 4206000], e2: [620000, 4220000, 640000, 4232000]}
 r = s.edit_mxd_lote(operaciones_por_mxd={m: [{"tool": "set_extent", "coords": c}] for m, c in EXT.items()},
                     variables_por_mxd={e1: {"T": "uno"}, e2: {"T": "dos"}},
-                    operaciones=[{"tool": "rename_layer", "capa": "MUP", "nombre_nuevo": "MUP {T}"}])
+                    operaciones=[{"tool": "rename_layer", "capa": "Montes", "nombre_nuevo": "Montes {T}"}])
 comprobar("por plano: los dos guardados y verificados", r.get("ok") and r["resumen"]["guardados"] == 2,
           json.dumps(r)[:300])
 codigo_ext = ("import arcpy, json, sys\n"
               "m = arcpy.mapping.MapDocument(sys.argv[1])\n"
               "e = m.activeDataFrame.extent\n"
               "print(json.dumps({'ext': [e.XMin, e.YMin, e.XMax, e.YMax],"
-              " 'capas': [l.name for l in arcpy.mapping.ListLayers(m) if l.name.startswith('MUP')]}))\n")
+              " 'capas': [l.name for l in arcpy.mapping.ListLayers(m) if l.name.startswith('Montes')]}))\n")
 with open(os.path.join(DIR, "_ext.py"), "w") as fh:
     fh.write(codigo_ext)
 for m, c in EXT.items():
@@ -133,7 +141,7 @@ for m, c in EXT.items():
     contiene = ext[0] <= c[0] + 1 and ext[1] <= c[1] + 1 and ext[2] >= c[2] - 1 and ext[3] >= c[3] - 1
     comprobar("arcpy lee la extension pedida en %s" % os.path.basename(m), contiene, ext)
     sufijo = "uno" if m == e1 else "dos"
-    comprobar("arcpy lee la variable de %s" % os.path.basename(m), ("MUP " + sufijo) in leido["capas"],
+    comprobar("arcpy lee la variable de %s" % os.path.basename(m), ("Montes " + sufijo) in leido["capas"],
               leido["capas"])
 
 sys.stdout.write("--- replace_data_source sobre una capa ROTA: geometria y campos (2026-10-28) ---" + chr(10))
@@ -328,7 +336,7 @@ r = s.edit_mxd_lote([h], [
     {"tool": "set_single_symbology", "capa": "h", "trama": {"color": "#00AA00"}, "patron_linea": "punteada"},
     {"tool": "set_legend", "parche": [20, 10], "separaciones": {"entre_entradas": 5}},
     {"tool": "save_layer_as_lyr", "capa": "h", "ruta": LYR_H},
-    {"tool": "copy_layout_elements", "origen": BASE, "nombres": ["FEADER"]}], bak=False)
+    {"tool": "copy_layout_elements", "origen": BASE, "nombres": ["LOGO_PRUEBA"]}], bak=False)
 comprobar("huecos 11-15: guardado y verificado al reabrir", r.get("ok"), json.dumps(r)[:300])
 codigo_h = ("import arcpy, json, sys\n"
             "m = arcpy.mapping.MapDocument(sys.argv[1])\n"
@@ -336,7 +344,7 @@ codigo_h = ("import arcpy, json, sys\n"
             "lyr = arcpy.mapping.Layer(sys.argv[2])\n"
             "print(json.dumps({'h': len(hs), 'dq': hs[0].definitionQuery if hs else None,"
             " 'lyr_dq': lyr.definitionQuery,"
-            " 'logos': len([e for e in arcpy.mapping.ListLayoutElements(m, 'PICTURE_ELEMENT') if e.name == 'FEADER'])}))\n")
+            " 'logos': len([e for e in arcpy.mapping.ListLayoutElements(m, 'PICTURE_ELEMENT') if e.name == 'LOGO_PRUEBA'])}))\n")
 with open(os.path.join(DIR, "_h.py"), "w") as fh:
     fh.write(codigo_h)
 out = subprocess.run([s._python27_arcgis(), os.path.join(DIR, "_h.py"), h, LYR_H], capture_output=True, timeout=180,
@@ -348,7 +356,7 @@ except (ValueError, IndexError):
 comprobar("arcpy: una sola capa h, con la query unida por AND", leido.get("h") == 1
           and leido.get("dq") == "(FID >= 0) AND (FID < 100000)", leido)
 comprobar("arcpy: el .lyr guardado trae la misma query", leido.get("lyr_dq") == "(FID >= 0) AND (FID < 100000)", leido)
-comprobar("arcpy: un FEADER mas que la plantilla (el de su grupo y el copiado)", leido.get("logos") == 2, leido)
+comprobar("arcpy: un LOGO_PRUEBA mas que la plantilla (el de su grupo y el copiado)", leido.get("logos") == 2, leido)
 cmp = s.compare_mxd(h, BASE)
 comprobar("compare_mxd: la capa de mas y la leyenda, nada en los textos", cmp.get("ok")
           and (cmp["diferencias"].get("capas") or {}).get("solo_en_plano") == ["h"]
@@ -381,9 +389,9 @@ comprobar("reabierto: las etiquetas siguen a 8,5", bool(tams) and all(x == 8.5 f
 inv = json.load(open(s.compare_mxd(f8, BASE, ambitos=["simbologia"])["detalle_completo"], encoding="utf-8"))
 por_ruta = {c.get("ruta"): ((c.get("simbologia") or {}).get("clases") or [{}])[0]
             for c in inv["inventarios"]["mxd"]["capas"]}
-zepa = [v for k, v in por_ruta.items() if k and k.endswith("/ZEPA")]
-comprobar("inventario: ZEPA con capas_simbolo y f8 sin el", len(zepa) == 1 and (zepa[0].get("capas_simbolo") or 0) >= 1
-          and "capas_simbolo" not in (por_ruta.get("f8") or {"capas_simbolo": "falta f8"}), [zepa, por_ruta.get("f8")])
+multi = [v for k, v in por_ruta.items() if k and k.endswith("/Relleno multicapa")]
+comprobar("inventario: Relleno multicapa con capas_simbolo y f8 sin el", len(multi) == 1 and (multi[0].get("capas_simbolo") or 0) >= 1
+          and "capas_simbolo" not in (por_ruta.get("f8") or {"capas_simbolo": "falta f8"}), [multi, por_ruta.get("f8")])
 # audit_folder(detalle=True): la lista de capas va solo al fichero (106 KB con 6 planos reales).
 carpeta_aud = os.path.join(DIR, "auditar")
 shutil.rmtree(carpeta_aud, ignore_errors=True)
@@ -400,8 +408,7 @@ comprobar("control: sin detalle, la lista de capas sigue en la respuesta",
           len((aud["documentos"][0]).get("capas") or []) > 100, len((aud["documentos"][0]).get("capas") or []))
 sc = copia("plano_sin_clases")
 antes = huella(sc)
-r = s.edit_mxd_lote([sc], [{"tool": "edit_symbol", "capa": ("Plano 02 - Emplazamiento General/Afección a figuras de"
-                                                             " protección/Afección a figuras de protección"),
+r = s.edit_mxd_lote([sc], [{"tool": "edit_symbol", "capa": "Grupo A/Grupo B/Sin clases",
                             "patron_linea": "punteada"}])
 comprobar("valores unicos sin clases: error, sin tocar el .mxd", not r["ok"] and huella(sc) == antes
           and "set_single_symbology" in str(r["documentos"][0].get("error")), json.dumps(r)[:300])
@@ -440,8 +447,8 @@ if info.get("ok"):
         t0 = time.time()
         s.open_mxd(copia("plano_vivo"), "descartar")
         s.set_legend(tamano=8)
-        s.set_legend_item(capa="guia_planos", quitar=True)
-        s._client.send("set_layer_visibility", {"capa": "MUP", "visible": False})
+        s.set_legend_item(capa="Guia", quitar=True)
+        s._client.send("set_layer_visibility", {"capa": "Montes", "visible": False})
         s.save_mxd(verificar=False)
         t_vivo = time.time() - t0
         sys.stdout.write("  medida: lote %.1f s por plano; en vivo (abrir + 3 operaciones + guardar) %.1f s%s"
