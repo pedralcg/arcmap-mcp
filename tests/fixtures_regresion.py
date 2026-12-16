@@ -2,26 +2,32 @@
 """
 fixtures_regresion.py  ──  Dónde están los datos de las regresiones manuales y si están todos.
 
-Las regresiones en vivo y de disco necesitan datos que NO van en el repo: el repo es
-público, y el documento de pruebas es copia de un plano real. Hasta la 2.20.0 vivían
-sueltos en `C:\\temp`, junto a las salidas, y el 2026-12-13 una limpieza de `C:\\temp` se
-llevó el ráster de pruebas (T-10, revisión 2026-12-09).
+Las regresiones en vivo y de disco necesitan datos que NO van en el repo (pesan, y los .mxd
+guardan rutas de quien los crea). Los crea desde cero, inventados, `generar_fixtures.py`.
 
-Ahora viven en UNA carpeta que nada limpia, por defecto al lado del repo
-(`..\\arcmap-mcp-fixtures`), o donde diga `ARCMAP_REGRESION_FIXTURES`:
+Viven en UNA carpeta que nada limpia, por defecto al lado del repo
+(`..\\arcmap-mcp-fixtures-sinteticos`), o donde diga `ARCMAP_REGRESION_FIXTURES`:
 
-    raster\\real_NUEVO.tif                     ráster clasificable (con su .aux.xml)
+    raster\\real_NUEVO.tif                     3 bandas de 8 bits (con su .aux.xml)
     vectorial\\Áreas Naturales de Interés Turístico.shp   24 polígonos, campos Municipio,
-                                                Superficie, Vocacion, Nombre, Codigo
-    visibilidad\\Vis_plataformas_acumulado_sin_pantalla.tif / .lyr, 05_Analisis_de_visibilidad.lyr
-    documentos\\maplex_ligero.mxd               documento de pruebas: Maplex, leyenda AutoAdd
-    documentos\\ole_P09_copia.mxd               un plano con marcos OLE (negativa de disco)
+                                                Codigo, Nombre, Superficie, Vocacion
+    vectorial\\puntos_rds.shp                  puntos, vacío, con el campo Id
+    visibilidad\\visibilidad_012.tif / .lyr, grupo.lyr
+    documentos\\plantilla_sintetica.mxd        documento de pruebas: Maplex, leyenda AutoAdd,
+                                                dos marcos de datos, 128 capas, rutas RELATIVAS
+    documentos\\marco_ole.mxd                  un documento con un marco OLE (negativa de disco)
+    ddp\\atlas_sin_activar.mxd                 para regresion_ddp.py (ver generar_fixtures.py)
 
 Las SALIDAS siguen en `C:\\temp\\arcmap-mcp-regresion`: se pueden borrar enteras sin perder
 nada.
 
+    python tests/generar_fixtures.py                los crea (carpeta vacía)
     python tests/fixtures_regresion.py              comprueba que está todo
     python tests/fixtures_regresion.py --registrar  apunta tamaño y SHA-256 de cada fichero
+    python tests/fixtures_regresion.py --copia      deja en C:\\temp\\arcmap-mcp-doc el documento que
+                                                hay que abrir para la regresión en vivo
+
+La copia es del ÁRBOL, no del .mxd: con rutas relativas, el .mxd suelto tiene todas sus capas rotas.
 
 Con el registro hecho, la comprobación también detecta un fichero cambiado (una regresión
 que escribió donde no debía, o una copia a medias).
@@ -30,26 +36,29 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 
 RAIZ_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.environ.get("ARCMAP_REGRESION_FIXTURES") or os.path.join(
-    os.path.dirname(RAIZ_REPO), "arcmap-mcp-fixtures")
+    os.path.dirname(RAIZ_REPO), "arcmap-mcp-fixtures-sinteticos")
+COPIA = os.path.join("C:" + os.sep, "temp", "arcmap-mcp-doc")  # fuera de SALIDAS: ver copiar()
 SALIDAS = os.path.join("C:" + os.sep, "temp", "arcmap-mcp-regresion")
 REGISTRO = os.path.join(FIXTURES, "registro.json")
 
 RASTER = os.path.join(FIXTURES, "raster", "real_NUEVO.tif")
 VEC = os.path.join(FIXTURES, "vectorial", u"Áreas Naturales de Interés Turístico.shp")
 VIS_DIR = os.path.join(FIXTURES, "visibilidad")
-VIS_TIF = os.path.join(VIS_DIR, "Vis_plataformas_acumulado_sin_pantalla.tif")
-LYR_VIS = os.path.join(VIS_DIR, "Vis_plataformas_acumulado_sin_pantalla.lyr")
-LYR_GRUPO = os.path.join(VIS_DIR, "05_Analisis_de_visibilidad.lyr")
-PLANTILLA = os.path.join(FIXTURES, "documentos", "maplex_ligero.mxd")
-OLE = os.path.join(FIXTURES, "documentos", "ole_P09_copia.mxd")
+VIS_TIF = os.path.join(VIS_DIR, "visibilidad_012.tif")
+LYR_VIS = os.path.join(VIS_DIR, "visibilidad_012.lyr")
+LYR_GRUPO = os.path.join(VIS_DIR, "grupo.lyr")
+PUNTOS = os.path.join(FIXTURES, "vectorial", "puntos_rds.shp")
+PLANTILLA = os.path.join(FIXTURES, "documentos", "plantilla_sintetica.mxd")
+OLE = os.path.join(FIXTURES, "documentos", "marco_ole.mxd")
 
 # Lo que cada script necesita. Los .dbf/.shx/.prj van con el .shp: sin ellos ArcMap no lo abre.
 _SHP = [VEC[:-4] + ext for ext in (".shp", ".shx", ".dbf", ".prj")]
-VIVA = [RASTER, VIS_TIF, LYR_VIS, LYR_GRUPO, PLANTILLA] + _SHP
+VIVA = [RASTER, VIS_TIF, LYR_VIS, LYR_GRUPO, PLANTILLA, PUNTOS] + _SHP
 DISCO = [PLANTILLA, OLE, RASTER] + _SHP
 
 
@@ -65,7 +74,8 @@ def _todos():
     for carpeta, _, ficheros in os.walk(FIXTURES):
         for f in ficheros:
             ruta = os.path.join(carpeta, f)
-            if ruta != REGISTRO:
+            # Los .lock son de un ArcMap abierto, que además no deja leerlos.
+            if ruta != REGISTRO and not f.lower().endswith(".lock"):
                 yield ruta
 
 
@@ -113,11 +123,32 @@ def registrar():
     return registro
 
 
+def copiar():
+    """El árbol en COPIA, y la ruta del .mxd que hay que abrir. Carpeta hermana de SALIDAS y no
+    dentro: desde dentro, el bloque de rutas relativas largas no llega a 262 y se salta."""
+    if os.path.isdir(COPIA):
+        # Renombrar antes de borrar: si un ArcMap tiene algo abierto falla aquí, sin haber tocado
+        # nada. rmtree a secas dejaba la copia a medias (2026-12-16).
+        viejo = COPIA + "_viejo"
+        shutil.rmtree(viejo, ignore_errors=True)
+        try:
+            os.rename(COPIA, viejo)
+        except OSError as exc:
+            sys.exit("ABORTA: %s está en uso (¿un ArcMap abierto?). Ciérralo y repite. %s" % (COPIA, exc))
+        shutil.rmtree(viejo, ignore_errors=True)
+    for c in ("base", "vectorial", "documentos"):
+        shutil.copytree(os.path.join(FIXTURES, c), os.path.join(COPIA, c),
+                        ignore=shutil.ignore_patterns("*.lock"))
+    return os.path.join(COPIA, "documentos", os.path.basename(PLANTILLA))
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if "--registrar" in sys.argv:
         print("registrados %d ficheros en %s" % (len(registrar()), REGISTRO))
+    elif "--copia" in sys.argv:
+        print(copiar())
     else:
         malos = problemas(sorted(set(VIVA + DISCO)))
         print("\n".join(malos) or "fixtures completos en " + FIXTURES)

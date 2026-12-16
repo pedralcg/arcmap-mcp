@@ -29,7 +29,10 @@ propios PR.
      instalar ese `.esriaddin`, comprobar que su SHA-256 es el de `addin\dist` y pasar
      ahí las regresiones. El hash va en el PR junto al resumen. La 2.19.0 se publicó con
      un binario que solo había pasado la de disco (revisión del 2026-12-09).
-   - Los datos de las regresiones viven fuera del repo: ver `tests/fixtures_regresion.py`.
+   - Los datos de las regresiones viven fuera del repo y son inventados: `tests/generar_fixtures.py`
+     los crea en una carpeta vacía (sin ningún ArcMap abierto). Para la viva se abre el `.mxd` que
+     deja `tests/fixtures_regresion.py --copia`. Nada de planos reales: ni en los datos, ni sus
+     nombres de capa en los scripts.
      El CI **no** compila el C#: enlaza ArcObjects de Desktop 10.5, que no existe en
      un runner de GitHub.
 4. `git push -u origin <rama>` y `gh pr create`. Merge desde GitHub cuando el CI
